@@ -13,7 +13,7 @@ on:
         default: false
         type: boolean
   repository_dispatch:
-    types: [update-spade-docs-event, update-spade-llm-docs-event]
+    types: [update-spade-docs-event, update-spade-llm-docs-event, update-spade-bdi-docs-event, update-spade-artifact-docs-event]
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
@@ -40,6 +40,27 @@ jobs:
           repository: javipalanca/spade_llm
           ref: gh-pages
           path: tmp/docs/spade_llm
+
+      - name: Checkout SPADE BDI Docs
+        uses: actions/checkout@v6
+        with:
+          repository: javipalanca/spade_bdi
+          ref: gh-pages
+          path: tmp/docs/spade_bdi
+
+      - name: Checkout SPADE PubSub Docs
+        uses: actions/checkout@v6
+        with:
+          repository: javipalanca/spade_pubsub
+          ref: gh-pages
+          path: tmp/docs/spade_pubsub
+
+      - name: Checkout SPADE Artifact Docs
+        uses: actions/checkout@v6
+        with:
+          repository: javipalanca/spade_artifact
+          ref: gh-pages
+          path: tmp/docs/spade_artifact
 
       - name: Checkout SPADE Docs
         uses: actions/checkout@v6
@@ -70,6 +91,21 @@ jobs:
         run: |
           mkdir -p dist/docs/spade_llm
           cp -r tmp/docs/spade_llm/* dist/docs/spade_llm/
+
+      - name: Inject SPADE BDI Docs
+        run: |
+          mkdir -p dist/docs/spade_bdi
+          cp -r tmp/docs/spade_bdi/* dist/docs/spade_bdi/
+
+      - name: Inject SPADE PubSub Docs
+        run: |
+          mkdir -p dist/docs/spade_pubsub
+          cp -r tmp/docs/spade_pubsub/* dist/docs/spade_pubsub/
+
+      - name: Inject SPADE Artifact Docs
+        run: |
+          mkdir -p dist/docs/spade_artifact
+          cp -r tmp/docs/spade_artifact/* dist/docs/spade_artifact/
 
       - name: Inject SPADE Docs (stable and develop)
         run: |
