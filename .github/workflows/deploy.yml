@@ -13,7 +13,12 @@ on:
         default: false
         type: boolean
   repository_dispatch:
-    types: [update-spade-docs-event, update-spade-llm-docs-event, update-spade-bdi-docs-event, update-spade-artifact-docs-event]
+    types:
+      - update-spade-docs-event
+      - update-spade-llm-docs-event
+      - update-spade-bdi-docs-event
+      - update-spade-pubsub-docs-event
+      - update-spade-artifact-docs-event
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
