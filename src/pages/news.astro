@@ -23,7 +23,7 @@ const news = newsData.news || [];
 								<h5 class="card-title">{item.title}</h5>
 								<span class={`badge ${item.categoryClass}`}>{item.category}</span>
 							</div>
-							<p class="card-text">{item.description}</p>
+							<p class="card-text" set:html={item.description}></p>
 							<small class="text-muted d-block mb-3">
 								{new Date(item.date).toLocaleDateString('en-US', { 
 									year: 'numeric', 
