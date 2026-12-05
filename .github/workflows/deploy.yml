@@ -13,7 +13,12 @@ on:
         default: false
         type: boolean
   repository_dispatch:
-    types: [update-spade-docs-event, update-spade-llm-docs-event, update-spade-pubsub-docs-event]
+    types:
+      - update-spade-docs-event
+      - update-spade-llm-docs-event
+      - update-spade-bdi-docs-event
+      - update-spade-pubsub-docs-event
+      - update-spade-artifact-docs-event
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
@@ -48,16 +53,6 @@ jobs:
           ref: gh-pages
           path: tmp/docs/spade
 
-      - name: Checkout SPADE PubSub Docs
-        uses: actions/checkout@v6
-        # spade_pubsub has no gh-pages branch until its first docs deploy:
-        # the site must still be built without it
-        continue-on-error: true
-        with:
-          repository: javipalanca/spade_pubsub
-          ref: gh-pages
-          path: tmp/docs/spade_pubsub
-
       # Build Astro (main site)
       - name: Setup Node.js
         uses: actions/setup-node@v6
@@ -91,16 +86,25 @@ jobs:
             cp -r tmp/docs/spade/develop/* dist/docs/spade/develop/
           fi
 
-      - name: Inject SPADE PubSub Docs (stable and develop)
+      - name: Inject plugin docs (stable and develop)
+        # The docs workflow of each plugin publishes master to stable/ and
+        # develop to develop/ of its gh-pages branch. A plugin without a
+        # gh-pages branch yet is skipped, and the site is still deployed.
         run: |
-          if [ -d tmp/docs/spade_pubsub/stable ]; then
-            mkdir -p dist/docs/spade_pubsub
-            cp -r tmp/docs/spade_pubsub/stable/* dist/docs/spade_pubsub/
-          fi
-          if [ -d tmp/docs/spade_pubsub/develop ]; then
-            mkdir -p dist/docs/spade_pubsub/develop
-            cp -r tmp/docs/spade_pubsub/develop/* dist/docs/spade_pubsub/develop/
-          fi
+          for plugin in spade_bdi spade_pubsub spade_artifact; do
+            if ! git clone -q --depth 1 -b gh-pages "https://github.com/javipalanca/$plugin" "tmp/docs/$plugin"; then
+              echo "::notice::$plugin has no gh-pages branch yet: skipped"
+              continue
+            fi
+            if [ -d "tmp/docs/$plugin/stable" ]; then
+              mkdir -p "dist/docs/$plugin"
+              cp -r "tmp/docs/$plugin/stable/." "dist/docs/$plugin/"
+            fi
+            if [ -d "tmp/docs/$plugin/develop" ]; then
+              mkdir -p "dist/docs/$plugin/develop"
+              cp -r "tmp/docs/$plugin/develop/." "dist/docs/$plugin/develop/"
+            fi
+          done
 
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v4
