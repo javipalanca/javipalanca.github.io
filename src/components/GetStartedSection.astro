@@ -70,14 +70,21 @@ if __name__ == "__main__":
                                 <button type="button" class="gs-tab active" data-tool="unix" role="tab" id="gs-unix-tab" aria-controls="gs-unix-panel" aria-selected="true">macOS and Linux</button>
                                 <button type="button" class="gs-tab" data-tool="windows" role="tab" id="gs-windows-tab" aria-controls="gs-windows-panel" aria-selected="false">Windows</button>
                             </div>
+                            <button type="button" class="gs-copy" aria-label="Copy install commands" title="Copy install commands">
+                                <i class="bi bi-clipboard" aria-hidden="true"></i>
+                            </button>
+                            <span class="visually-hidden" data-copy-status role="status"></span>
                         </div>
                         <div class="gs-terminal-body">
                             <pre class="gs-cmd" data-pane="unix" role="tabpanel" id="gs-unix-panel" aria-labelledby="gs-unix-tab"><code>curl -fsSL https://spadeagents.eu/init.sh | sh</code></pre>
                             <pre class="gs-cmd" data-pane="windows" role="tabpanel" id="gs-windows-panel" aria-labelledby="gs-windows-tab" hidden><code>Invoke-WebRequest -UseBasicParsing "https://spadeagents.eu/init.ps1" -OutFile init.ps1
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\init.ps1</code></pre>
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\init.ps1
+if ($LASTEXITCODE -eq 0 -and -not (Get-Command uv -ErrorAction SilentlyContinue)) &#123;
+    $env:Path = "$HOME\.local\bin;$env:Path"
+&#125;</code></pre>
                         </div>
                     </div>
-                    <p>If you accept the default project name, run <code>cd my-spade-project</code> and then <code>uv run main.py</code>. If uv was just installed and your shell cannot find it, open a new terminal.</p>
+                    <p>If you accept the default project name, run <code>cd my-spade-project</code> and then <code>uv run main.py</code>.</p>
                 </div>
                 <div class="gs-terminal">
                     <div class="gs-terminal-bar">
@@ -219,6 +226,24 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\init.ps1</code></pre>
         transition: all 0.25s ease;
     }
 
+    .gs-copy {
+        display: grid;
+        place-items: center;
+        flex-shrink: 0;
+        width: 2rem;
+        height: 2rem;
+        margin-left: 0.4rem;
+        border: 0;
+        border-radius: 0.35rem;
+        background: transparent;
+        color: var(--gs-text);
+    }
+
+    .gs-copy:hover,
+    .gs-copy:focus-visible {
+        background: var(--gs-tabs-bg);
+    }
+
     .gs-tab.active {
         background: linear-gradient(135deg, #2f6bff, #06b6d4);
         color: white;
@@ -265,6 +290,32 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\init.ps1</code></pre>
     document.querySelectorAll('.gs-terminal').forEach((terminal) => {
         const tabs = terminal.querySelectorAll('.gs-tab');
         const panes = terminal.querySelectorAll('[data-pane]');
+
+        const copy = terminal.querySelector<HTMLButtonElement>('.gs-copy');
+        const status = terminal.querySelector('[data-copy-status]');
+        const icon = copy?.querySelector('i');
+        if (copy && status && icon) {
+            let resetTimer: number;
+            copy.addEventListener('click', async () => {
+                const command = terminal.querySelector('[data-pane]:not([hidden]) code')?.textContent?.trim();
+                if (!command) return;
+
+                window.clearTimeout(resetTimer);
+                icon.className = 'bi bi-clipboard';
+                status.textContent = '';
+                try {
+                    await navigator.clipboard.writeText(command);
+                    icon.className = 'bi bi-check-lg';
+                    status.textContent = 'Commands copied.';
+                    resetTimer = window.setTimeout(() => {
+                        icon.className = 'bi bi-clipboard';
+                    }, 1600);
+                } catch {
+                    status.textContent = 'Copy failed. Select and copy the commands manually.';
+                }
+            });
+        }
+
 
         tabs.forEach((tab) => {
             tab.addEventListener('click', () => {
