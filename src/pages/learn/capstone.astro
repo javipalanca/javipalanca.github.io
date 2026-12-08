@@ -1,0 +1,336 @@
+---
+import LearnLayout from '../../layouts/LearnLayout.astro';
+import StepPlayer from '../../components/learn/StepPlayer.astro';
+import SimulatedModelNote from '../../components/learn/SimulatedModelNote.astro';
+import Challenges from '../../components/learn/Challenges.astro';
+import type { Challenge } from '../../components/learn/Challenges.astro';
+import { totalLessons } from '../../data/learn';
+
+const slug = 'capstone';
+
+const captions = [
+    'The last lesson is a small but complete system: a <strong>delivery service</strong> run by agents. A customer writes an order in plain language.',
+    'A <strong>front desk</strong> — an LLM agent — tidies the order up and passes it on. A guardrail stops what must not be delivered.',
+    'A <strong>dispatcher</strong> runs a Contract Net among the couriers and gives the job to the cheapest one.',
+    'The courier delivers, the dispatcher tells the customer. Five agents, three of the big ideas of this course, one conversation.',
+];
+
+const couriers = [
+    { y: 50, name: 'van · 9' },
+    { y: 125, name: 'bike · 4' },
+    { y: 200, name: 'drone · 6' },
+];
+
+const program = (opts: { deskArgs: string; pick: string; orders: string[]; guard: string }) => `import spade
+from spade.agent import Agent
+from spade.behaviour import CyclicBehaviour, OneShotBehaviour
+from spade.message import Message
+from spade_llm import KeywordGuardrail, LLMAgent, LLMProvider
+
+COURIERS = {"van@localhost": 9, "bike@localhost": 4, "drone@localhost": 6}
+ORDERS = [${opts.orders.map((o) => `"${o}"`).join(', ')}]
+
+
+class CourierAgent(Agent):
+    class Bid(CyclicBehaviour):
+        async def run(self):
+            msg = await self.receive(timeout=10)
+            if not msg:
+                return
+            kind = msg.get_metadata("performative")
+            reply = msg.make_reply()
+            if kind == "cfp":
+                reply.set_metadata("performative", "propose")
+                reply.body = str(COURIERS[self.agent.jid.bare])
+                await self.send(reply)
+            elif kind == "accept-proposal":
+                reply.set_metadata("performative", "inform")
+                reply.body = "delivered"
+                await self.send(reply)
+
+    async def setup(self):
+        self.add_behaviour(self.Bid())
+
+
+class DispatcherAgent(Agent):
+    class Dispatch(CyclicBehaviour):
+        async def run(self):
+            order = await self.receive(timeout=10)
+            if not order:
+                return
+
+            for jid in COURIERS:
+                cfp = Message(to=jid)
+                cfp.set_metadata("performative", "cfp")
+                cfp.body = order.body
+                await self.send(cfp)
+
+            proposals = []
+            for _ in COURIERS:
+                answer = await self.receive(timeout=2)
+                if answer and answer.get_metadata("performative") == "propose":
+                    proposals.append(answer)
+
+${opts.pick}            for proposal in proposals:
+                decision = proposal.make_reply()
+                if proposal is best:
+                    decision.set_metadata("performative", "accept-proposal")
+                else:
+                    decision.set_metadata("performative", "reject-proposal")
+                await self.send(decision)
+
+            result = await self.receive(timeout=2)
+            if result:
+                note = Message(to="customer@localhost")
+                note.body = "On its way with " + best.sender.bare
+                await self.send(note)
+
+    async def setup(self):
+        self.add_behaviour(self.Dispatch())
+
+
+class CustomerAgent(Agent):
+    class Order(OneShotBehaviour):
+        async def run(self):
+            for text in ORDERS:
+                msg = Message(to="desk@localhost")
+                msg.set_metadata("message_type", "llm")
+                msg.body = text
+                await self.send(msg)
+
+                reply = await self.receive(timeout=5)
+                if reply:
+                    print("customer heard:", reply.body)
+            await self.agent.stop()
+
+    async def setup(self):
+        self.add_behaviour(self.Order())
+
+
+async def main():
+${opts.guard}    desk = LLMAgent(
+        jid="desk@localhost",
+        password="secret",
+        provider=LLMProvider(model="ollama/llama3.1:8b"),
+        system_prompt="Rewrite the customer's order as one clear sentence.",
+${opts.deskArgs}    )
+    agents = [CourierAgent(jid, "secret") for jid in COURIERS]
+    agents += [DispatcherAgent("dispatcher@localhost", "secret"), desk]
+    for agent in agents:
+        await agent.start()
+
+    customer = CustomerAgent("customer@localhost", "secret")
+    await customer.start()
+    await spade.wait_until_finished(customer)
+    for agent in agents:
+        await agent.stop()
+
+
+if __name__ == "__main__":
+    spade.run(main(), embedded_xmpp_server=True)
+`;
+
+const CAKE = 'Send a cake to 5 Elm Street';
+const FIREWORKS = 'Send fireworks to the stadium';
+const PICK = '            best = min(proposals, key=lambda m: int(m.body))\n';
+const REPLY_TO = '        reply_to="dispatcher@localhost",\n';
+const GUARD = `    no_dangerous_goods = KeywordGuardrail(
+        name="no_dangerous_goods",
+        blocked_keywords=["fireworks", "explosives"],
+        blocked_message="We cannot deliver that.",
+    )
+`;
+
+const challenges: Challenge[] = [
+    {
+        type: 'code',
+        id: 'wire',
+        prompt: '<strong>Step 1 — connect the desk.</strong> The whole system is here, but the order never reaches the dispatcher: the front desk tidies it up and sends it straight back to the customer. Make the desk pass every order on to <code>dispatcher@localhost</code>.',
+        filename: 'delivery.py',
+        command: 'uv run delivery.py',
+        starter: program({ deskArgs: '        # Orders should go on to the dispatcher\n', pick: PICK, orders: [CAKE], guard: '' }),
+        solution: program({ deskArgs: REPLY_TO, pick: PICK, orders: [CAKE], guard: '' }),
+        expected: ['customer heard: On its way with bike@localhost'],
+        hint: 'This is the pipeline from the lesson on routing: an LLMAgent sends all its answers to one address with reply_to="...".',
+    },
+    {
+        type: 'code',
+        id: 'choose',
+        prompt: '<strong>Step 2 — choose well.</strong> Orders now arrive, but the dispatcher gives every job to the first courier that answers: the van, the most expensive one. Make it award the job to the <strong>cheapest</strong> proposal.',
+        filename: 'delivery.py',
+        command: 'uv run delivery.py',
+        starter: program({ deskArgs: REPLY_TO, pick: '            best = proposals[0]\n', orders: [CAKE], guard: '' }),
+        solution: program({ deskArgs: REPLY_TO, pick: PICK, orders: [CAKE], guard: '' }),
+        expected: ['customer heard: On its way with bike@localhost'],
+        hint: 'As in the Contract Net lesson: each proposal carries its price as text in the body. Use min() with key=lambda m: int(m.body).',
+    },
+    {
+        type: 'code',
+        id: 'protect',
+        prompt: '<strong>Step 3 — set a limit.</strong> The service must not carry dangerous goods, and right now it would happily deliver fireworks. A guardrail is already written at the top of <code>main()</code>. Install it on the desk, so that the first order is refused and the second goes through.',
+        filename: 'delivery.py',
+        command: 'uv run delivery.py',
+        starter: program({ deskArgs: REPLY_TO + '        # no_dangerous_goods is defined above, but nobody uses it\n', pick: PICK, orders: [FIREWORKS, CAKE], guard: GUARD }),
+        solution: program({ deskArgs: REPLY_TO + '        input_guardrails=[no_dangerous_goods],\n', pick: PICK, orders: [FIREWORKS, CAKE], guard: GUARD }),
+        expected: ['customer heard: We cannot deliver that.', 'customer heard: On its way with bike@localhost'],
+        hint: 'As in the lesson on guardrails: pass the guardrail to the LLMAgent in a list, as input_guardrails=[...].',
+    },
+];
+
+const recap = [
+    ['Agents and behaviours', 'every agent here is a JID plus one behaviour that says what it does'],
+    ['Messages, templates, performatives', 'the couriers and the dispatcher understand each other through cfp, propose, accept-proposal and inform'],
+    ['Contract Net', 'the dispatcher delegates by asking for offers instead of knowing who is best'],
+    ['LLM agents and routing', 'the desk turns free text into an order and passes it down a pipeline'],
+    ['Guardrails', 'a rule in plain code decides what never reaches the model or the couriers'],
+];
+
+const next = [
+    ['Run it for real', 'Add SPADE and SPADE-LLM to a project with <code>uv add spade spade_llm</code>, and start this very program with <code>uv run</code> and a real model.'],
+    ['Keep the customer\'s address', 'The dispatcher writes to a fixed customer. Carry the original sender through the pipeline — in the thread, or in metadata — so that any customer can order.'],
+    ['Use presence', 'Let the dispatcher send its call for proposals only to couriers that are available.'],
+    ['Add a human', 'Give the dispatcher a person to approve expensive deliveries, or turn the desk\'s order handling into a tool with <code>requires_approval</code>.'],
+    ['Let the model choose', 'Replace the fixed pipeline with an assistant that has the desk and the dispatcher as <code>AgentTool</code>s, or with a <code>Workflow</code>.'],
+    ['Regulate the couriers', 'Declare a norm — no drone flights on a low battery — and make the courier check it before it bids.'],
+];
+---
+
+<LearnLayout
+    slug={slug}
+    description="The final project of Learn SPADE: build a delivery service with an LLM front desk, a guardrail, a dispatcher that runs a Contract Net and three courier agents."
+>
+    <StepPlayer captions={captions}>
+        <svg class="ln-scene" viewBox="0 0 640 250" role="img" aria-label="Animation: a customer sends an order to an LLM front desk, which passes it to a dispatcher, which runs a contract net among three couriers and confirms to the customer.">
+            <line class="ln-sc-link" x1="78" y1="125" x2="146" y2="125" />
+            <g class="ln-sc-agent" transform="translate(50 125)">
+                <circle r="24" /><text class="ln-sc-glyph l29-glyph" y="9">♠</text><text class="ln-sc-label" y="46">customer</text>
+            </g>
+
+            <rect class="ln-sc-box" x="150" y="104" width="110" height="42" rx="12" />
+            <text class="ln-sc-label" x="205" y="130">desk</text>
+            <g class="ln-sv ln-s2">
+                <rect class="ln-sc-box l29-llm" x="150" y="104" width="110" height="42" rx="12" />
+                <text class="ln-sc-on-text" x="205" y="130">desk</text>
+                <text class="ln-sc-note" x="205" y="90">LLM + guardrail</text>
+            </g>
+
+            <line class="ln-sc-link" x1="264" y1="125" x2="306" y2="125" />
+            <rect class="ln-sc-box" x="310" y="104" width="130" height="42" rx="12" />
+            <text class="ln-sc-label" x="375" y="130">dispatcher</text>
+            <g class="ln-sv ln-s3">
+                <rect class="ln-sc-box ln-sc-box-on" x="310" y="104" width="130" height="42" rx="12" />
+                <text class="ln-sc-on-text" x="375" y="130">dispatcher</text>
+                <text class="ln-sc-note" x="375" y="90">Contract Net</text>
+            </g>
+
+            {couriers.map((c, i) => (
+                <g>
+                    <line class="ln-sc-link" x1="444" y1="125" x2="506" y2={c.y} />
+                    <rect class="ln-sc-box" x="510" y={c.y - 17} width="110" height="34" rx="10" />
+                    <text class="ln-sc-note" x="565" y={c.y + 4}>{c.name}</text>
+                    {i === 1 && (
+                        <g class="ln-sv ln-s3 ln-s4">
+                            <rect class="ln-sc-box ln-sc-box-on" x="510" y={c.y - 17} width="110" height="34" rx="10" />
+                            <text class="ln-sc-on-text l29-small" x="565" y={c.y + 4}>{c.name}</text>
+                        </g>
+                    )}
+                </g>
+            ))}
+
+            <text class="ln-sc-note ln-sv ln-s1" x="250" y="222">"Send a cake to 5 Elm Street"</text>
+            <text class="ln-sc-note ln-sv ln-s2" x="250" y="222">rewrites the order · refuses dangerous goods</text>
+            <text class="ln-sc-note ln-sv ln-s3" x="250" y="222">cfp → three proposals → the cheapest wins</text>
+            <g class="ln-sv ln-s4">
+                <path class="ln-sc-link" d="M375 100 C 330 30, 110 30, 58 96" />
+                <text class="ln-sc-label" x="220" y="40">"On its way with bike"</text>
+            </g>
+        </svg>
+    </StepPlayer>
+
+    <div class="ln-prose">
+        <p>
+            This is lesson {totalLessons} of {totalLessons}. There is nothing new to learn in it. Instead
+            you are going to finish a system that uses what you already know, the way a real one would:
+            several kinds of agent, each doing one thing, held together by messages.
+        </p>
+
+        <SimulatedModelNote
+            rules={[
+                'The front desk is asked to <em>rewrite</em> the order, so here it passes the text on unchanged. A real model would also clean it up.',
+            ]}
+        />
+
+        <h2>The system</h2>
+        <div class="ln-table-wrap">
+            <table class="ln-table">
+                <thead>
+                    <tr><th>Agent</th><th>Kind</th><th>Job</th></tr>
+                </thead>
+                <tbody>
+                    <tr><th>customer</th><td>plain agent</td><td>sends orders in plain language and prints what it is told</td></tr>
+                    <tr><th>desk</th><td>LLM agent</td><td>turns each order into one clear sentence and passes it on</td></tr>
+                    <tr><th>dispatcher</th><td>plain agent</td><td>calls for proposals, picks a courier, confirms to the customer</td></tr>
+                    <tr><th>van, bike, drone</th><td>plain agents</td><td>bid with their price, and deliver when chosen</td></tr>
+                </tbody>
+            </table>
+        </div>
+        <p>
+            The program is about a hundred lines, and it is complete except for three gaps. Each challenge
+            below closes one of them. Read the whole program once before you start — you will recognise
+            every piece.
+        </p>
+    </div>
+
+    <Challenges slug={slug} items={challenges} />
+
+    <div class="ln-prose l29-after">
+        <h2>What you used</h2>
+        <div class="ln-table-wrap">
+            <table class="ln-table">
+                <tbody>
+                    {recap.map(([what, how]) => (
+                        <tr><th>{what}</th><td>{how}</td></tr>
+                    ))}
+                </tbody>
+            </table>
+        </div>
+
+        <h2>Where to take it next</h2>
+        <p>The system works, and it is deliberately unfinished. Each of these is an afternoon's work:</p>
+        <ul>
+            {next.map(([title, text]) => (
+                <li><strong>{title}.</strong> <span set:html={text} /></li>
+            ))}
+        </ul>
+
+        <div class="ln-callout">
+            <i class="bi bi-mortarboard"></i>
+            <p>
+                <strong>You have finished Learn SPADE</strong>
+                You started with one agent that said hello. You now know how agents behave, talk, negotiate,
+                reason, use language models and obey rules — and how to take them to a real server. The
+                <a href="/spade">SPADE documentation</a> and the <a href="/plugins">plugins</a> go deeper
+                into every topic of this course.
+            </p>
+        </div>
+    </div>
+</LearnLayout>
+
+<style is:global>
+    .ln-scene text.l29-glyph {
+        font-size: 24px;
+    }
+
+    .ln-scene text.l29-small {
+        font-size: 12px;
+    }
+
+    .l29-llm {
+        fill: #8b5cf6;
+        stroke: #8b5cf6;
+    }
+
+    .l29-after {
+        margin-top: 3rem;
+    }
+</style>

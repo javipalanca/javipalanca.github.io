@@ -1,0 +1,436 @@
+---
+import LearnLayout from '../../layouts/LearnLayout.astro';
+import StepPlayer from '../../components/learn/StepPlayer.astro';
+import Challenges from '../../components/learn/Challenges.astro';
+import type { Challenge } from '../../components/learn/Challenges.astro';
+import LiveCodeRunner from '../../components/LiveCodeRunner.astro';
+
+const slug = 'what-is-an-agent';
+
+const captions = [
+    'An <strong>agent</strong> is a program with its own identity that runs on its own. This one is called <code>alice@localhost</code>.',
+    'It is <strong>autonomous</strong>: nobody calls it. It perceives what happens around it, decides what to do and acts — over and over.',
+    'It is <strong>social</strong>: agents never call each other\'s functions. They send <strong>messages</strong>, and each one decides how to respond.',
+    'Put several agents together, each with its own job, and you have a <strong>multi-agent system</strong>.',
+];
+
+const helloCode = `import spade
+from spade.agent import Agent
+from spade.behaviour import OneShotBehaviour
+
+
+class HelloAgent(Agent):
+    class SayHello(OneShotBehaviour):
+        async def run(self):
+            print(f"Hello! I am {self.agent.jid}")
+            await self.agent.stop()
+
+    async def setup(self):
+        print("Agent starting...")
+        self.add_behaviour(self.SayHello())
+
+
+async def main():
+    agent = HelloAgent("alice@localhost", "secret")
+    await agent.start()
+    await spade.wait_until_finished(agent)
+
+
+if __name__ == "__main__":
+    spade.run(main(), embedded_xmpp_server=True)`;
+
+const helloAgents = [{ id: 'alice', label: 'alice@localhost', icon: 'robot', color: '#2f6bff' }];
+
+const helloTrace = [
+    { kind: 'cmd' as const, text: 'uv run hello_agent.py' },
+    { kind: 'sys' as const, text: 'embedded XMPP server started' },
+    { kind: 'msg' as const, dir: 'out' as const, text: 'alice@localhost logs in' },
+    { kind: 'ok' as const, text: 'alice@localhost is online' },
+    { kind: 'print' as const, text: 'Agent starting...' },
+    { kind: 'print' as const, text: 'Hello! I am alice@localhost' },
+    { kind: 'sys' as const, text: 'agent stopped' },
+];
+
+const challenges: Challenge[] = [
+    {
+        type: 'choice',
+        id: 'properties',
+        prompt: 'Which of these is <strong>not</strong> something that makes a program an agent?',
+        options: [
+            'It keeps running and decides for itself what to do next.',
+            'It reacts to what happens around it, such as a message arriving.',
+            'Other code calls its functions and waits for the return value.',
+            'It communicates with other agents by exchanging messages.',
+        ],
+        answer: 2,
+        explain: 'Being called and returning a value is how functions and objects work. An agent is never called: it receives messages and decides for itself what to do about them.',
+        hint: 'Three of the options describe autonomy, reactivity and social ability. One describes an ordinary function.',
+    },
+    {
+        type: 'code',
+        id: 'identity',
+        prompt: 'This agent introduces itself as <code>alice@localhost</code>. Change <strong>only its identity</strong> so that it runs as <code>bob@localhost</code> instead.',
+        filename: 'hello_agent.py',
+        command: 'uv run hello_agent.py',
+        starter: `import spade
+from spade.agent import Agent
+from spade.behaviour import OneShotBehaviour
+
+
+class HelloAgent(Agent):
+    class SayHello(OneShotBehaviour):
+        async def run(self):
+            print(f"Hello! I am {self.agent.jid}")
+            await self.agent.stop()
+
+    async def setup(self):
+        self.add_behaviour(self.SayHello())
+
+
+async def main():
+    # An agent's identity is its JID (plus a password to log in)
+    agent = HelloAgent("alice@localhost", "secret")
+    await agent.start()
+    await spade.wait_until_finished(agent)
+
+
+if __name__ == "__main__":
+    spade.run(main(), embedded_xmpp_server=True)`,
+        solution: `import spade
+from spade.agent import Agent
+from spade.behaviour import OneShotBehaviour
+
+
+class HelloAgent(Agent):
+    class SayHello(OneShotBehaviour):
+        async def run(self):
+            print(f"Hello! I am {self.agent.jid}")
+            await self.agent.stop()
+
+    async def setup(self):
+        self.add_behaviour(self.SayHello())
+
+
+async def main():
+    # An agent's identity is its JID (plus a password to log in)
+    agent = HelloAgent("bob@localhost", "secret")
+    await agent.start()
+    await spade.wait_until_finished(agent)
+
+
+if __name__ == "__main__":
+    spade.run(main(), embedded_xmpp_server=True)`,
+        expected: ['Hello! I am bob@localhost'],
+        checks: [
+            {
+                pattern: String.raw`print\(\s*f["']Hello! I am \{self\.agent\.jid\}["']\s*\)`,
+                message: 'Leave the print line as it was: the agent should read its own name from self.agent.jid, not have it written by hand.',
+            },
+        ],
+        hint: 'The JID is the first argument you pass when you create the agent, inside main().',
+    },
+    {
+        type: 'choice',
+        id: 'messages',
+        prompt: 'In SPADE, how does one agent get information from another agent?',
+        options: [
+            'It imports the other agent\'s class and calls one of its methods.',
+            'Both agents read and write the same global variables.',
+            'It sends a message to the other agent\'s JID, and the XMPP server delivers it.',
+            'It opens a direct socket connection to the other agent\'s process.',
+        ],
+        answer: 2,
+        explain: 'Agents only know each other by JID. The sender hands a message to the XMPP server, the server routes it, and the receiver decides what to answer — even if it runs on another machine.',
+        hint: 'Remember what an agent\'s identity looks like, and which piece of the system knows where every agent is.',
+    },
+];
+---
+
+<LearnLayout
+    slug={slug}
+    description="What is a software agent, and what is a multi-agent system? The first lesson of Learn SPADE explains autonomy, reactivity and message passing, and shows your first SPADE agent in Python."
+>
+    <StepPlayer captions={captions}>
+        <svg class="l1-scene" viewBox="0 0 640 250" role="img" aria-label="Animation: one agent, its perceive-decide-act loop, two agents exchanging messages, and a network of four agents.">
+            <line class="l1-link l1-from-3" x1="200" y1="125" x2="440" y2="125" />
+            <line class="l1-link l1-from-4" x1="200" y1="125" x2="320" y2="45" />
+            <line class="l1-link l1-from-4" x1="320" y1="45" x2="440" y2="125" />
+            <line class="l1-link l1-from-4" x1="200" y1="125" x2="320" y2="205" />
+            <line class="l1-link l1-from-4" x1="320" y1="205" x2="440" y2="125" />
+
+            <circle class="l1-packet l1-packet-ab l1-from-3" cx="200" cy="125" r="6" />
+            <circle class="l1-packet l1-packet-diag l1-from-4" cx="200" cy="125" r="5" />
+            <circle class="l1-packet l1-packet-diag l1-packet-late l1-from-4" cx="320" cy="205" r="5" />
+
+            <g class="l1-loop">
+                <circle class="l1-ring" cx="320" cy="125" r="80" />
+                <g class="l1-chip l1-chip-1"><rect x="176" y="66" width="84" height="26" rx="13" /><text x="218" y="83">perceive</text></g>
+                <g class="l1-chip l1-chip-2"><rect x="380" y="66" width="84" height="26" rx="13" /><text x="422" y="83">decide</text></g>
+                <g class="l1-chip l1-chip-3"><rect x="278" y="192" width="84" height="26" rx="13" /><text x="320" y="209">act</text></g>
+            </g>
+
+            <g class="l1-agent l1-a">
+                <circle r="30" /><text class="l1-glyph" y="11">♠</text><text class="l1-jid" y="50">alice@localhost</text>
+            </g>
+            <g class="l1-agent l1-b l1-from-3">
+                <circle r="30" /><text class="l1-glyph" y="11">♠</text><text class="l1-jid" y="50">bob@localhost</text>
+            </g>
+            <g class="l1-agent l1-c l1-from-4">
+                <circle r="24" /><text class="l1-glyph" y="10">♠</text>
+            </g>
+            <g class="l1-agent l1-d l1-from-4">
+                <circle r="24" /><text class="l1-glyph" y="10">♠</text>
+            </g>
+        </svg>
+    </StepPlayer>
+
+    <div class="ln-prose">
+        <p>
+            Most programs you have written are <em>called</em>: a function runs when some other code invokes it,
+            does its job and returns. An <mark>agent</mark> is different. It is a program that keeps running on
+            its own, has its own identity, and decides for itself what to do and when.
+        </p>
+        <p>
+            That one change — from <em>being called</em> to <em>deciding</em> — is the whole idea behind this
+            course. Everything else in SPADE is machinery for making it practical.
+        </p>
+
+        <h2>Four things that make an agent</h2>
+        <p>The classic definition lists four properties. You will meet each of them again as real SPADE code:</p>
+        <ul>
+            <li><strong>Autonomy.</strong> It runs without anyone driving it and controls its own actions.</li>
+            <li><strong>Reactivity.</strong> It notices what happens around it — a message, a change — and responds in time.</li>
+            <li><strong>Proactiveness.</strong> It does not only react: it has goals and takes the initiative to reach them.</li>
+            <li><strong>Social ability.</strong> It talks to other agents, and to people, to get things done.</li>
+        </ul>
+
+        <div class="ln-callout">
+            <i class="bi bi-lightbulb"></i>
+            <p>
+                <strong>Key idea</strong>
+                You cannot <em>make</em> an agent do something. You can only <em>ask</em> it, by sending a
+                message — and it may answer, refuse or ignore you. That is what autonomy means in practice.
+            </p>
+        </div>
+
+        <h2>Objects versus agents</h2>
+        <p>If you know classes and objects, this comparison is the quickest way in:</p>
+
+        <div class="ln-table-wrap">
+            <table class="ln-table">
+                <thead>
+                    <tr><th></th><th>Object</th><th>Agent</th></tr>
+                </thead>
+                <tbody>
+                    <tr><th>Runs when…</th><td>another piece of code calls a method</td><td>it starts, and then keeps going by itself</td></tr>
+                    <tr><th>Who decides</th><td>the caller</td><td>the agent</td></tr>
+                    <tr><th>How you reach it</th><td>a reference in the same program</td><td>a message to its address</td></tr>
+                    <tr><th>Where it lives</th><td>inside your process</td><td>anywhere: another process or another machine</td></tr>
+                </tbody>
+            </table>
+        </div>
+
+        <h2>A first look at a SPADE agent</h2>
+        <p>
+            Here is a complete agent. Do not worry about every line yet — you will write it yourself two lessons
+            from now. Press <strong>Run</strong> and watch what it does:
+        </p>
+    </div>
+
+    <LiveCodeRunner
+        filename="hello_agent.py"
+        code={helloCode}
+        runCommand="uv run hello_agent.py"
+        agents={helloAgents}
+        trace={helloTrace}
+    />
+
+    <div class="ln-prose">
+        <p>Three things are worth noticing, because they map directly onto the ideas above:</p>
+        <ul>
+            <li>
+                <strong>Identity.</strong> The agent is created with <code>"alice@localhost"</code>. That address
+                is its <mark>JID</mark>, and it is how every other agent will know it.
+            </li>
+            <li>
+                <strong>Behaviour.</strong> What the agent does lives in a <em>behaviour</em>: here,
+                <code>SayHello</code>, which runs once. An agent can run many behaviours at the same time.
+            </li>
+            <li>
+                <strong>Autonomy.</strong> Nobody calls <code>run()</code>. Once <code>agent.start()</code>
+                returns, the agent is on its own, and it is the agent that decides to stop.
+            </li>
+        </ul>
+
+        <div class="ln-callout" style="--c: var(--secondary-color)">
+            <i class="bi bi-info-circle"></i>
+            <p>
+                <strong>Good to know</strong>
+                A JID looks like an e-mail address because SPADE agents communicate over <strong>XMPP</strong>,
+                the open protocol behind many chat applications. Each agent logs in to an XMPP server just like
+                a person opening a chat client. SPADE ships with its own server, so you will not need to
+                install one to follow the course.
+            </p>
+        </div>
+
+        <h2>From one agent to many</h2>
+        <p>
+            A single agent is rarely the point. A <mark>multi-agent system</mark> is a set of agents that each
+            do one job well and coordinate by exchanging messages. You split a problem this way for the same
+            reasons you would split work among people:
+        </p>
+        <ul>
+            <li><strong>Each part stays simple.</strong> A buyer agent, a seller agent and an auctioneer are each easier to write than one program that does all three.</li>
+            <li><strong>The parts can be anywhere.</strong> Agents on different machines talk exactly as if they were side by side.</li>
+            <li><strong>The system can change while running.</strong> Agents join and leave, and the others notice.</li>
+        </ul>
+        <p>
+            This is the same shape as today's teams of LLM agents: a planner, a researcher and a reviewer are
+            agents that send each other messages. Later in the course you will build exactly that — but the
+            foundations are the ones on this page.
+        </p>
+
+        <h2>In short</h2>
+        <div class="ln-table-wrap">
+            <table class="ln-table">
+                <thead>
+                    <tr><th>Idea</th><th>What it means</th><th>In SPADE</th></tr>
+                </thead>
+                <tbody>
+                    <tr><th>Identity</th><td>Every agent has a unique address</td><td>its JID, such as <code>alice@localhost</code></td></tr>
+                    <tr><th>Autonomy</th><td>It runs and decides by itself</td><td>behaviours</td></tr>
+                    <tr><th>Social ability</th><td>It cooperates through messages</td><td>messages routed by an XMPP server</td></tr>
+                    <tr><th>Multi-agent system</th><td>Several agents coordinating</td><td>agents connected to the same server</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <Challenges slug={slug} items={challenges} />
+</LearnLayout>
+
+<style is:global>
+    /* Scene for the intro animation. The StepPlayer sets data-step on .ln-sp. */
+    .l1-scene text {
+        text-anchor: middle;
+        font-family: var(--font-mono);
+    }
+
+    .l1-agent {
+        transition: transform 0.8s var(--ease-spring), opacity 0.5s ease;
+    }
+
+    .l1-agent circle {
+        fill: var(--c);
+        stroke: color-mix(in srgb, var(--c) 30%, transparent);
+        stroke-width: 8;
+    }
+
+    .l1-glyph {
+        fill: #fff;
+        font-size: 30px;
+    }
+
+    .l1-jid {
+        fill: var(--ln-text);
+        font-size: 14px;
+        font-weight: 600;
+    }
+
+    .l1-a { --c: #2f6bff; transform: translate(320px, 125px); }
+    .l1-b { --c: #10b981; transform: translate(440px, 125px); }
+    .l1-c { --c: #8b5cf6; transform: translate(320px, 45px); }
+    .l1-d { --c: #06b6d4; transform: translate(320px, 205px); }
+
+    .ln-sp[data-step="3"] .l1-a,
+    .ln-sp[data-step="4"] .l1-a {
+        transform: translate(200px, 125px);
+    }
+
+    /* Elements that only exist from a given step onwards */
+    .l1-from-3,
+    .l1-from-4,
+    .l1-loop {
+        opacity: 0;
+        transition: opacity 0.5s ease;
+    }
+
+    .ln-sp[data-step="3"] .l1-from-3,
+    .ln-sp[data-step="4"] .l1-from-3,
+    .ln-sp[data-step="4"] .l1-from-4,
+    .ln-sp[data-step="2"] .l1-loop {
+        opacity: 1;
+    }
+
+    .l1-link {
+        stroke: color-mix(in srgb, var(--ln-accent) 45%, transparent);
+        stroke-width: 2;
+        stroke-dasharray: 6 6;
+    }
+
+    .l1-packet {
+        fill: #f59e0b;
+    }
+
+    .l1-packet-ab {
+        animation: l1Across 2.2s ease-in-out infinite alternate;
+    }
+
+    .l1-packet-diag {
+        animation: l1Diag 2.2s ease-in-out infinite alternate;
+    }
+
+    .l1-packet-late {
+        animation-delay: -1.1s;
+    }
+
+    @keyframes l1Across {
+        from { transform: translate(40px, 0); }
+        to { transform: translate(200px, 0); }
+    }
+
+    @keyframes l1Diag {
+        from { transform: translate(24px, -16px); }
+        to { transform: translate(96px, -64px); }
+    }
+
+    .l1-ring {
+        fill: none;
+        stroke: color-mix(in srgb, var(--ln-accent) 50%, transparent);
+        stroke-width: 2;
+        stroke-dasharray: 5 9;
+        animation: l1Spin 1.2s linear infinite;
+    }
+
+    @keyframes l1Spin {
+        to { stroke-dashoffset: -28; }
+    }
+
+    .l1-chip rect {
+        fill: var(--ln-card);
+        stroke: var(--ln-border);
+        stroke-width: 1.5;
+    }
+
+    .l1-chip text {
+        fill: var(--ln-muted);
+        font-size: 12px;
+        font-weight: 600;
+    }
+
+    /* The three chips light up in turn: perceive → decide → act */
+    .l1-chip rect { animation: l1ChipRect 3.6s linear infinite; }
+    .l1-chip text { animation: l1ChipText 3.6s linear infinite; }
+    .l1-chip-2 rect, .l1-chip-2 text { animation-delay: 1.2s; }
+    .l1-chip-3 rect, .l1-chip-3 text { animation-delay: 2.4s; }
+
+    @keyframes l1ChipRect {
+        0%, 33% { fill: #2f6bff; stroke: #2f6bff; }
+        34%, 100% { fill: var(--ln-card); stroke: var(--ln-border); }
+    }
+
+    @keyframes l1ChipText {
+        0%, 33% { fill: #fff; }
+        34%, 100% { fill: var(--ln-muted); }
+    }
+</style>

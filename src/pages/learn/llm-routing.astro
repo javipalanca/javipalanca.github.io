@@ -1,0 +1,402 @@
+---
+import LearnLayout from '../../layouts/LearnLayout.astro';
+import StepPlayer from '../../components/learn/StepPlayer.astro';
+import SimulatedModelNote from '../../components/learn/SimulatedModelNote.astro';
+import Challenges from '../../components/learn/Challenges.astro';
+import type { Challenge } from '../../components/learn/Challenges.astro';
+import LiveCodeRunner from '../../components/LiveCodeRunner.astro';
+import type { TraceStep } from '../../components/LiveCodeRunner.astro';
+
+const slug = 'llm-routing';
+const out = (text: string): TraceStep => ({ kind: 'print', text });
+
+const captions = [
+    'One LLM agent that does everything is hard to get right. Real work is better split among <strong>specialists</strong> — each with its own prompt and tools.',
+    'With <code>AgentTool</code>, another agent becomes a tool. The model decides <strong>when to ask it</strong>, and its answer is the result.',
+    'With <code>reply_to</code> or a <strong>routing function</strong>, your code decides where each answer goes next.',
+    'And when the steps are always the same, a <strong>workflow</strong> fixes their order in code: this one, then that one, then a person.',
+];
+
+const teamCode = (toolsLine: string, question: string) => `import spade
+from spade_llm import AgentTool, ChatAgent, LLMAgent, LLMProvider, tool
+
+
+@tool
+def get_forecast(city: str) -> str:
+    \"\"\"Get the weather forecast for a city.\"\"\"
+    return f"Forecast for {city}: snow, -2 degrees."
+
+
+def show(text, sender):
+    print("assistant:", text)
+
+
+async def main():
+    provider = LLMProvider(model="ollama/llama3.1:8b")
+
+    # A specialist: it knows about the weather, and has the tool for it
+    weather = LLMAgent(
+        jid="weather@localhost",
+        password="secret",
+        provider=provider,
+        system_prompt="You answer questions about the weather.",
+        tools=[get_forecast],
+    )
+    # The assistant the user talks to: it asks the specialist when it needs to
+    assistant = LLMAgent(
+        jid="assistant@localhost",
+        password="secret",
+        provider=provider,
+        system_prompt="You help travellers. Ask the specialists you have.",
+${toolsLine}    )
+    user = ChatAgent("user@localhost", "secret", target_agent_jid="assistant@localhost", display_callback=show)
+
+    for agent in (weather, assistant, user):
+        await agent.start()
+
+    await user.ask("${question}")
+
+    for agent in (user, assistant, weather):
+        await agent.stop()
+
+
+if __name__ == "__main__":
+    spade.run(main(), embedded_xmpp_server=True)
+`;
+
+const AGENT_TOOL = '        tools=[AgentTool("weather@localhost", description="Knows the weather forecast of any city")],\n';
+
+const exampleCode = teamCode(AGENT_TOOL, 'What is the weather in Oslo?').trimEnd();
+
+const exampleTrace: TraceStep[] = [
+    { kind: 'cmd', text: 'uv run team.py' },
+    { kind: 'msg', dir: 'out', text: 'user.ask("What is the weather in Oslo?")' },
+    { kind: 'sys', text: 'assistant: model asks for ask_weather(message=…)' },
+    { kind: 'sys', text: 'weather@localhost: model asks for get_forecast(city="Oslo")' },
+    { kind: 'msg', dir: 'in', text: 'Forecast for Oslo: snow, -2 degrees.' },
+    out('assistant: Forecast for Oslo: snow, -2 degrees.'),
+];
+
+const workflowSnippet = `from spade_llm import AgentStep, HumanStep, Sequential, Workflow, WorkflowAgent
+
+blog = Workflow(
+    AgentStep("researcher@localhost", prompt="Three key facts about: {input}", name="notes"),
+    AgentStep("writer@localhost", prompt="Write a short post about {input} with: {notes}", name="draft"),
+    HumanStep("Publish this post?\\n\\n{draft}", kind="approval", name="approved"),
+    name="blog",
+)
+
+# Served as one more agent: each message it gets starts a run of the workflow
+editor = WorkflowAgent("editor@localhost", "secret", workflow=blog)`;
+
+
+const imports = (extra = '') => `import asyncio
+import spade
+from spade.agent import Agent
+from spade.behaviour import CyclicBehaviour, OneShotBehaviour
+from spade.message import Message
+from spade_llm import LLMAgent, LLMProvider${extra}
+
+`;
+
+const desk = `
+class DeskAgent(Agent):
+    """A plain agent at the end of the line: it prints what reaches it."""
+
+    class Listen(CyclicBehaviour):
+        async def run(self):
+            msg = await self.receive(timeout=10)
+            if msg:
+                print(self.agent.name, "got:", msg.body)
+
+    async def setup(self):
+        self.add_behaviour(self.Listen())
+
+`;
+
+const userAgent = (to: string, texts: string[]) => `
+class UserAgent(Agent):
+    class Send(OneShotBehaviour):
+        async def run(self):
+            for text in [${texts.map((t) => `"${t}"`).join(', ')}]:
+                msg = Message(to="${to}")
+                msg.set_metadata("message_type", "llm")
+                msg.body = text
+                await self.send(msg)
+                await asyncio.sleep(0.2)
+
+    async def setup(self):
+        self.add_behaviour(self.Send())
+
+`;
+
+const routeFn = (body: string) => `
+def route(msg, response, context):
+${body}
+`;
+
+const ROUTE_BODY = `    if "refund" in response.lower():
+        return "billing@localhost"
+    return "support@localhost"
+`;
+
+const triageMain = `
+async def main():
+    provider = LLMProvider(model="ollama/llama3.1:8b")
+    triage = LLMAgent(
+        jid="triage@localhost",
+        password="secret",
+        provider=provider,
+        system_prompt="Rewrite the customer's request in one clear sentence.",
+        routing_function=route,
+    )
+    agents = [
+        DeskAgent("billing@localhost", "secret"),
+        DeskAgent("support@localhost", "secret"),
+        triage,
+        UserAgent("user@localhost", "secret"),
+    ]
+    for agent in agents:
+        await agent.start()
+    await asyncio.sleep(1)
+    for agent in agents:
+        await agent.stop()
+
+
+if __name__ == "__main__":
+    spade.run(main(), embedded_xmpp_server=True)
+`;
+
+const REQUESTS = ['I want a refund', 'My screen is broken'];
+
+const triageExample = (
+    imports() + desk + userAgent('triage@localhost', REQUESTS) + routeFn(ROUTE_BODY) + triageMain
+).trimEnd();
+
+
+
+const transformSnippet = `from spade_llm import RoutingResponse
+
+
+def route(msg, response, context):
+    return RoutingResponse(
+        recipients=["billing@localhost", "audit@localhost"],
+        transform=lambda text: "[from triage] " + text,
+        metadata={"priority": "high"},
+    )`;
+
+const challenges: Challenge[] = [
+    {
+        type: 'code',
+        id: 'agent-tool',
+        prompt: 'The weather specialist is running, but the assistant does not know it exists, so it just repeats the question. Give the assistant the specialist as a tool: an <code>AgentTool</code> for <code>weather@localhost</code>, described as <em>Knows the weather forecast of any city</em>.',
+        filename: 'team.py',
+        command: 'uv run team.py',
+        starter: teamCode('        # The assistant has no specialists to ask yet\n', 'What is the weather in Madrid?'),
+        solution: teamCode(AGENT_TOOL, 'What is the weather in Madrid?'),
+        expected: ['assistant: Forecast for Madrid: snow, -2 degrees.'],
+        checks: [
+            {
+                pattern: String.raw`AgentTool\(\s*["']weather@localhost["']`,
+                message: 'Create the tool with AgentTool("weather@localhost", description=...).',
+            },
+        ],
+        hint: 'tools=[AgentTool("weather@localhost", description="...")] — the description is what the model reads to decide when to ask.',
+    },
+    {
+        type: 'choice',
+        id: 'which',
+        prompt: 'Every order must go through the same three steps, always in the same order: check the stock, ask for payment, confirm to the customer. Which tool fits best?',
+        options: [
+            'An <code>AgentTool</code> for each step, so that the model chooses which to use.',
+            'A <code>Workflow</code>, with the three steps in a <code>Sequential</code>.',
+            'One LLM agent with a long system prompt that lists the steps.',
+            'A routing function that guesses the next step from each answer.',
+        ],
+        answer: 1,
+        explain: 'When the order of the steps is known, it does not need to be decided by a model. A workflow fixes it in code, keeps the state between steps, and saves its progress after each one. <code>AgentTool</code> is for the opposite case: when the model should decide whom to ask, and whether to ask at all.',
+        hint: 'Is there anything left for a model to decide about the order of the steps?',
+    },
+    {
+        type: 'code',
+        id: 'route',
+        prompt: 'This triage agent sends everything to support, including requests about money. Complete <code>route()</code>: when the answer mentions a <strong>refund</strong>, it goes to <code>billing@localhost</code>; everything else still goes to support.',
+        filename: 'triage.py',
+        command: 'uv run triage.py',
+        starter: imports() + desk + userAgent('triage@localhost', REQUESTS) + routeFn('    return "support@localhost"\n') + triageMain,
+        solution: imports() + desk + userAgent('triage@localhost', REQUESTS) + routeFn(ROUTE_BODY) + triageMain,
+        expected: ['billing got: I want a refund', 'support got: My screen is broken'],
+        hint: 'response is the text the model wrote. Check whether "refund" is in response.lower() and return the JID of billing in that case.',
+    },
+];
+---
+
+<LearnLayout
+    slug={slug}
+    description="Teams of LLM agents with SPADE-LLM: other agents as tools with AgentTool, routing answers with reply_to and routing functions, and workflows with fixed steps. With runnable Python challenges."
+>
+    <StepPlayer captions={captions}>
+        <svg class="ln-scene" viewBox="0 0 640 250" role="img" aria-label="Animation: one agent overloaded with work, an assistant asking a specialist through AgentTool, a routing function sending answers to two desks, and a workflow of fixed steps.">
+            <g class="ln-sv ln-s1">
+                <g class="ln-sc-agent" transform="translate(320 120)" style="--c:#d946ef">
+                    <circle r="30" /><text class="ln-sc-glyph" y="11">♠</text><text class="ln-sc-label" y="52">one agent</text>
+                </g>
+                {['weather', 'billing', 'search', 'email', 'calendar', 'refunds'].map((t, i) => (
+                    <text class="ln-sc-note" x={320 + 150 * Math.cos((i / 6) * 2 * Math.PI)} y={120 + 80 * Math.sin((i / 6) * 2 * Math.PI)}>{t}</text>
+                ))}
+                <text class="ln-sc-note" x="320" y="236">twenty tools and a very long prompt</text>
+            </g>
+
+            <g class="ln-sv ln-s2">
+                <g class="ln-sc-agent" transform="translate(150 125)" style="--c:#d946ef">
+                    <circle r="28" /><text class="ln-sc-glyph" y="11">♠</text><text class="ln-sc-label" y="50">assistant</text>
+                </g>
+                <g class="ln-sc-agent" transform="translate(490 125)" style="--c:#06b6d4">
+                    <circle r="28" /><text class="ln-sc-glyph" y="11">♠</text><text class="ln-sc-label" y="50">weather</text>
+                </g>
+                <line class="ln-sc-link" x1="182" y1="125" x2="456" y2="125" />
+                <rect class="ln-sc-box ln-sc-box-on" x="240" y="60" width="160" height="34" rx="17" />
+                <text class="ln-sc-on-text" x="320" y="82">ask_weather()</text>
+                <text class="ln-sc-note" x="320" y="232">the model decides when to ask the specialist</text>
+            </g>
+
+            <g class="ln-sv ln-s3">
+                <g class="ln-sc-agent" transform="translate(150 125)" style="--c:#d946ef">
+                    <circle r="28" /><text class="ln-sc-glyph" y="11">♠</text><text class="ln-sc-label" y="50">triage</text>
+                </g>
+                <line class="ln-sc-link" x1="180" y1="114" x2="466" y2="68" />
+                <line class="ln-sc-link" x1="180" y1="136" x2="466" y2="182" />
+                <rect class="ln-sc-box" x="470" y="50" width="120" height="38" rx="12" />
+                <text class="ln-sc-label" x="530" y="74">billing</text>
+                <rect class="ln-sc-box" x="470" y="164" width="120" height="38" rx="12" />
+                <text class="ln-sc-label" x="530" y="188">support</text>
+                <rect class="ln-sc-box ln-sc-box-on" x="270" y="108" width="100" height="34" rx="17" />
+                <text class="ln-sc-on-text" x="320" y="130">route()</text>
+                <text class="ln-sc-note" x="320" y="232">your code sends each answer on</text>
+            </g>
+
+            <g class="ln-sv ln-s4">
+                {['research', 'write', 'review', 'approve'].map((t, i) => (
+                    <g>
+                        <rect class={`ln-sc-box ${i === 3 ? '' : 'ln-sc-box-on'}`} x={40 + i * 150} y="104" width="120" height="40" rx="12" />
+                        <text class={i === 3 ? 'ln-sc-label' : 'ln-sc-on-text'} x={100 + i * 150} y="129">{t}</text>
+                        {i < 3 && <line class="ln-sc-link" x1={160 + i * 150} y1="124" x2={190 + i * 150} y2="124" />}
+                    </g>
+                ))}
+                <text class="ln-sc-note" x="550" y="166">a person</text>
+                <text class="ln-sc-note" x="320" y="232">the same steps, in the same order, every time</text>
+            </g>
+        </svg>
+    </StepPlayer>
+
+    <div class="ln-prose">
+        <p>
+            One LLM agent with a long system prompt and twenty tools is hard to get right and harder to
+            debug. The alternative is the one this whole course has been building towards: several small
+            agents, each good at one thing, working together. SPADE-LLM gives you three ways to wire them,
+            and they differ in <mark>who decides what happens next</mark>.
+        </p>
+
+        <SimulatedModelNote
+            rules={[
+                'It asks for a tool — including another agent — when the request shares a word with the tool\'s name or description.',
+                'With a system prompt that asks it to <em>rewrite</em> the text, it answers with the text itself.',
+            ]}
+        />
+
+        <h2>Three ways to work together</h2>
+        <div class="ln-table-wrap">
+            <table class="ln-table">
+                <thead>
+                    <tr><th>Use</th><th>Who decides the next step</th><th>Good for</th></tr>
+                </thead>
+                <tbody>
+                    <tr><th>AgentTool</th><td>the model</td><td>an assistant with specialists to consult</td></tr>
+                    <tr><th>reply_to / routing_function</th><td>your code, from each answer</td><td>pipelines, triage, escalation</td></tr>
+                    <tr><th>Workflow</th><td>your code, fixed in advance</td><td>processes with known steps, with people in them</td></tr>
+                </tbody>
+            </table>
+        </div>
+
+        <h2>Agents as tools</h2>
+        <p>
+            <code>AgentTool("weather@localhost", description=...)</code> turns another agent into a tool,
+            called <code>ask_weather</code>. When the model uses it, the agent sends the request over XMPP,
+            waits for the answer and hands it to the model as the result. The other agent can have its own
+            prompt, tools and guardrails — it can even run on another machine:
+        </p>
+    </div>
+
+    <LiveCodeRunner
+        filename="team.py"
+        code={exampleCode}
+        runCommand="uv run team.py"
+        agents={[
+            { id: 'assistant', label: 'assistant@localhost', icon: 'stars', color: '#d946ef' },
+            { id: 'weather', label: 'weather@localhost', icon: 'cloud-snow', color: '#06b6d4' },
+        ]}
+        trace={exampleTrace}
+    />
+
+    <div class="ln-prose">
+        <p>
+            The requests of one conversation to the same specialist share a thread, so the specialist
+            remembers what it was asked earlier in that conversation. And if the model asks two
+            specialists at once, both are asked at the same time. From code, without a model,
+            <code>await assistant.ask_agent("weather@localhost", "…")</code> does the same.
+        </p>
+
+        <h2>Routing: where each answer goes</h2>
+        <p>
+            An LLM agent answers whoever wrote to it. <code>reply_to="printer@localhost"</code> sends every
+            answer to a fixed address instead — chain a few agents that way and you have a pipeline. A
+            <code>routing_function</code> goes further: it receives the message that came in, the answer
+            the model wrote and some information about the conversation, and returns where <em>that</em>
+            answer should go. This triage agent tidies up each request and sends it to the right desk:
+        </p>
+        <pre class="ln-code">{triageExample}</pre>
+        <p>
+            When a JID is not enough, return a <code>RoutingResponse</code>. It can name several
+            recipients, change the text on its way out, and attach metadata for the templates of whoever
+            receives it:
+        </p>
+        <pre class="ln-code">{transformSnippet}</pre>
+
+        <h2>Workflows: steps fixed in code</h2>
+        <p>
+            When the steps are always the same, they do not need a model to decide them. A
+            <code>Workflow</code> lists them: <code>AgentStep</code> asks an agent, a plain Python function
+            is a step too, and <code>HumanStep</code> waits for a person. <code>Sequential</code>,
+            <code>Parallel</code>, <code>Loop</code> and <code>Route</code> combine them. The output of each
+            step is kept by name and can be used in the prompts of the next ones, and the progress is saved
+            after every step, so a run can wait for a person — or survive a restart — and carry on:
+        </p>
+        <pre class="ln-code">{workflowSnippet}</pre>
+        <p>
+            Workflows are not available in this browser. The SPADE-LLM guide on workflows has the complete,
+            runnable version of this example.
+        </p>
+
+        <div class="ln-callout">
+            <i class="bi bi-lightbulb"></i>
+            <p>
+                <strong>Key idea</strong>
+                Let the model decide what it is good at deciding. When the next step depends on judgement,
+                give it agents as tools; when it follows a rule or a fixed process, keep it in plain
+                Python, where you can read it, test it and trust it.
+            </p>
+        </div>
+
+        <div class="ln-callout" style="--c: #f59e0b">
+            <i class="bi bi-exclamation-triangle"></i>
+            <p>
+                <strong>Watch out</strong>
+                Agents that answer each other can go round in circles. An LLM agent has a brake for that:
+                <code>max_interactions_per_conversation</code> ends a conversation after a number of
+                exchanges. Set it on any agent that takes part in a loop.
+            </p>
+        </div>
+    </div>
+
+    <Challenges slug={slug} items={challenges} />
+</LearnLayout>

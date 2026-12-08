@@ -1,0 +1,350 @@
+---
+import LearnLayout from '../../layouts/LearnLayout.astro';
+import StepPlayer from '../../components/learn/StepPlayer.astro';
+import Challenges from '../../components/learn/Challenges.astro';
+import type { Challenge } from '../../components/learn/Challenges.astro';
+import LiveCodeRunner from '../../components/LiveCodeRunner.astro';
+import type { TraceStep } from '../../components/LiveCodeRunner.astro';
+
+const slug = 'messages';
+const out = (text: string): TraceStep => ({ kind: 'print', text });
+
+const captions = [
+    'A <strong>Message</strong> is a small envelope. At the very least it says who it is <code>to</code> and carries a <code>body</code> of text.',
+    'A behaviour posts it with <code>await self.send(msg)</code>. SPADE fills in the sender and delivers it.',
+    'On the other side it lands in a <strong>mailbox</strong> and waits there. Nothing interrupts the receiving agent.',
+    'The receiving behaviour picks it up when it is ready, with <code>await self.receive(timeout=10)</code> — and gets <code>None</code> if nothing arrives in time.',
+];
+
+const exampleCode = `import spade
+from spade.agent import Agent
+from spade.behaviour import OneShotBehaviour
+from spade.message import Message
+
+
+class ReceiverAgent(Agent):
+    class Listen(OneShotBehaviour):
+        async def run(self):
+            msg = await self.receive(timeout=10)
+            if msg:
+                print("got:", msg.body)
+                print("from:", msg.sender)
+            else:
+                print("nothing arrived in 10 seconds")
+            await self.agent.stop()
+
+    async def setup(self):
+        self.add_behaviour(self.Listen())
+
+
+class SenderAgent(Agent):
+    class Say(OneShotBehaviour):
+        async def run(self):
+            msg = Message(to="bob@localhost")
+            msg.body = "Hello Bob"
+            await self.send(msg)
+            await self.agent.stop()
+
+    async def setup(self):
+        self.add_behaviour(self.Say())
+
+
+async def main():
+    bob = ReceiverAgent("bob@localhost", "secret")
+    alice = SenderAgent("alice@localhost", "secret")
+    await bob.start()
+    await alice.start()
+    await spade.wait_until_finished([alice, bob])
+
+
+if __name__ == "__main__":
+    spade.run(main(), embedded_xmpp_server=True)`;
+
+const exampleTrace: TraceStep[] = [
+    { kind: 'cmd', text: 'uv run hello_bob.py' },
+    { kind: 'ok', text: 'bob@localhost is online' },
+    { kind: 'ok', text: 'alice@localhost is online' },
+    { kind: 'msg', dir: 'out', text: 'Hello Bob' },
+    out('got: Hello Bob'),
+    out('from: alice@localhost'),
+];
+
+const pingHead = `import spade
+from spade.agent import Agent
+from spade.behaviour import OneShotBehaviour
+from spade.message import Message
+
+
+class ReceiverAgent(Agent):
+    class Listen(OneShotBehaviour):
+        async def run(self):
+            msg = await self.receive(timeout=1)
+            if msg:
+                print("got:", msg.body)
+            else:
+                print("nothing arrived")
+            await self.agent.stop()
+
+    async def setup(self):
+        self.add_behaviour(self.Listen())
+
+
+class SenderAgent(Agent):
+    class Say(OneShotBehaviour):
+        async def run(self):
+            msg = Message(to="bob@localhost")
+            msg.body = "ping"
+`;
+const pingTail = `            await self.agent.stop()
+
+    async def setup(self):
+        self.add_behaviour(self.Say())
+
+
+async def main():
+    bob = ReceiverAgent("bob@localhost", "secret")
+    alice = SenderAgent("alice@localhost", "secret")
+    await bob.start()
+    await alice.start()
+    await spade.wait_until_finished([alice, bob])
+
+
+if __name__ == "__main__":
+    spade.run(main(), embedded_xmpp_server=True)
+`;
+
+const quietHead = `import spade
+from spade.agent import Agent
+from spade.behaviour import CyclicBehaviour, OneShotBehaviour
+from spade.message import Message
+
+
+class ReceiverAgent(Agent):
+    class Listen(CyclicBehaviour):
+        async def run(self):
+            msg = await self.receive(timeout=0.5)
+`;
+const quietTail = `
+    async def setup(self):
+        self.add_behaviour(self.Listen())
+
+
+class SenderAgent(Agent):
+    class Say(OneShotBehaviour):
+        async def run(self):
+            for text in ["one", "two"]:
+                msg = Message(to="bob@localhost")
+                msg.body = text
+                await self.send(msg)
+
+    async def setup(self):
+        self.add_behaviour(self.Say())
+
+
+async def main():
+    bob = ReceiverAgent("bob@localhost", "secret")
+    alice = SenderAgent("alice@localhost", "secret")
+    await bob.start()
+    await alice.start()
+    await spade.wait_until_finished(bob)
+
+
+if __name__ == "__main__":
+    spade.run(main(), embedded_xmpp_server=True)
+`;
+
+const challenges: Challenge[] = [
+    {
+        type: 'code',
+        id: 'send',
+        prompt: 'Alice writes a message for Bob, but Bob prints <code>nothing arrived</code>: the message is created and never posted. <strong>Send it.</strong>',
+        filename: 'ping.py',
+        command: 'uv run ping.py',
+        starter: pingHead + '            # The message is ready, but it never leaves\n' + pingTail,
+        solution: pingHead + '            await self.send(msg)\n' + pingTail,
+        expected: ['got: ping'],
+        hint: 'Behaviours send messages with their own send() method. It is a coroutine, so it needs await.',
+    },
+    {
+        type: 'choice',
+        id: 'timeout',
+        prompt: 'A behaviour runs <code>msg = await self.receive(timeout=5)</code> and no message arrives during those five seconds. What happens?',
+        options: [
+            'The behaviour raises a <code>TimeoutError</code>.',
+            'The behaviour keeps waiting until a message finally arrives.',
+            '<code>receive()</code> returns <code>None</code> and the behaviour carries on.',
+            'The agent stops.',
+        ],
+        answer: 2,
+        explain: 'A timeout is not an error: <code>receive()</code> simply returns <code>None</code>. That is why the result is always checked with <code>if msg:</code> before using it.',
+        hint: 'Look at the else branch in the example: when would it print "nothing arrived"?',
+    },
+    {
+        type: 'code',
+        id: 'quiet',
+        prompt: 'Bob prints every message he gets, and then crashes: when nothing else arrives, <code>msg</code> is <code>None</code>. Make him print <code>quiet</code> and <strong>stop the agent</strong> when the wait runs out.',
+        filename: 'listener.py',
+        command: 'uv run listener.py',
+        starter: quietHead + '            print("got:", msg.body)\n' + quietTail,
+        solution:
+            quietHead +
+            '            if msg:\n                print("got:", msg.body)\n            else:\n                print("quiet")\n                await self.agent.stop()\n' +
+            quietTail,
+        expected: ['got: one', 'got: two', 'quiet'],
+        timeoutMs: 4000,
+        hint: 'Check the message with "if msg:" before reading its body. In the else branch, print "quiet" and await self.agent.stop().',
+    },
+];
+---
+
+<LearnLayout
+    slug={slug}
+    description="Send and receive messages between SPADE agents: the Message class, send(), receive() with a timeout, and the mailbox. With runnable Python challenges."
+>
+    <StepPlayer captions={captions}>
+        <svg class="ln-scene" viewBox="0 0 640 250" role="img" aria-label="Animation: alice writes a message, sends it to bob, it waits in bob's mailbox, and bob's behaviour receives it.">
+            <line class="ln-sc-link" x1="124" y1="125" x2="516" y2="125" />
+
+            <g class="ln-sc-agent" transform="translate(90 125)">
+                <circle r="30" /><text class="ln-sc-glyph" y="11">♠</text><text class="ln-sc-label" y="52">alice</text>
+            </g>
+            <g class="ln-sc-agent" transform="translate(550 125)" style="--c:#10b981">
+                <circle r="30" /><text class="ln-sc-glyph" y="11">♠</text><text class="ln-sc-label" y="52">bob</text>
+            </g>
+
+            <g class="ln-sv ln-s1">
+                <rect class="ln-sc-box" x="140" y="22" width="240" height="74" rx="12" />
+                <text class="ln-sc-label" x="260" y="45">Message</text>
+                <text class="ln-sc-note" x="260" y="66">to = "bob@localhost"</text>
+                <text class="ln-sc-note" x="260" y="84">body = "Hello Bob"</text>
+            </g>
+
+            <g class="ln-sv ln-s2">
+                <circle class="ln-sc-packet l8-fly" cx="130" cy="125" r="7" />
+                <text class="ln-sc-note" x="320" y="160">await self.send(msg)</text>
+            </g>
+
+            <g class="ln-sv ln-s3 ln-s4">
+                <rect class="ln-sc-box" x="440" y="30" width="120" height="44" rx="10" />
+                <text class="ln-sc-note" x="486" y="57">mailbox</text>
+            </g>
+            <g class="ln-sv ln-s3">
+                <circle class="ln-sc-packet" cx="536" cy="52" r="7" />
+                <text class="ln-sc-note" x="320" y="160">it waits until a behaviour asks for it</text>
+            </g>
+
+            <g class="ln-sv ln-s4">
+                <rect class="ln-sc-box ln-sc-box-on" x="400" y="196" width="216" height="32" rx="16" />
+                <text class="ln-sc-on-text" x="508" y="217">receive(timeout=10)</text>
+                <text class="ln-sc-note" x="250" y="217">returns the message — or None</text>
+            </g>
+        </svg>
+    </StepPlayer>
+
+    <div class="ln-prose">
+        <p>
+            One agent on its own is just a program. A multi-agent system begins when agents
+            <mark>talk to each other</mark> — and in SPADE they do it in exactly one way: by sending
+            messages. An agent never calls another agent's methods or reads its variables. It writes a
+            message, posts it, and the other agent decides what to do with it.
+        </p>
+
+        <h2>Sending</h2>
+        <p>
+            A <code>Message</code> needs a receiver, given as <code>to</code>, and usually a
+            <code>body</code>. Both are strings. Sending is something a <em>behaviour</em> does, with
+            <code>await self.send(msg)</code>. You do not have to say who the message is from: SPADE writes
+            the agent's own address in <code>msg.sender</code>. (Outside its behaviours — in
+            <code>setup()</code>, or from <code>main()</code> — an agent can also send with
+            <code>await agent.send(msg)</code>.)
+        </p>
+
+        <h2>Receiving</h2>
+        <p>
+            Receiving is also done by a behaviour: <code>msg = await self.receive(timeout=10)</code> waits
+            up to ten seconds for a message. If one arrives — or was already waiting — you get it. If not,
+            you get <code>None</code>.
+        </p>
+    </div>
+
+    <LiveCodeRunner
+        filename="hello_bob.py"
+        code={exampleCode}
+        runCommand="uv run hello_bob.py"
+        agents={[
+            { id: 'alice', label: 'alice@localhost', icon: 'send', color: '#2f6bff' },
+            { id: 'bob', label: 'bob@localhost', icon: 'inbox', color: '#10b981' },
+        ]}
+        trace={exampleTrace}
+    />
+
+    <div class="ln-prose">
+        <h2>The mailbox</h2>
+        <p>
+            Messages are <mark>asynchronous</mark>. <code>send()</code> does not wait for the other agent to
+            read the message, and an arriving message does not interrupt anything: it is stored in a mailbox
+            until a behaviour calls <code>receive()</code>. The sender and the receiver never have to be
+            doing something at the same moment.
+        </p>
+        <p>
+            That is also why <code>main()</code> starts Bob before Alice. A message can only be delivered to
+            an agent that is already running, so the one who listens goes first.
+        </p>
+
+        <div class="ln-callout" style="--c: #f59e0b">
+            <i class="bi bi-exclamation-triangle"></i>
+            <p>
+                <strong>Watch out</strong>
+                Always pass a <code>timeout</code>. Without one, <code>receive()</code> does not wait at all:
+                it returns immediately, with a message if one was already in the mailbox and with
+                <code>None</code> otherwise. To wait with no time limit, say so:
+                <code>receive(timeout=math.inf)</code>.
+            </p>
+        </div>
+
+        <h2>Listening all the time</h2>
+        <p>
+            Bob's <code>Listen</code> is a one-shot behaviour, so he hears one message and is done. An agent
+            that should keep listening uses a <code>CyclicBehaviour</code> with the same two lines: each
+            pass through <code>run()</code> waits for the next message. The <code>await</code> on
+            <code>receive()</code> is what lets the agent's other behaviours run in the meantime.
+        </p>
+        <p>
+            A behaviour that waits does not hold up the end of the program either. Killing it, or stopping
+            its agent, ends the wait at once: <code>receive()</code> is interrupted, the current
+            <code>run()</code> stops there, and the behaviour finishes as usual.
+        </p>
+
+        <h2>In short</h2>
+        <div class="ln-table-wrap">
+            <table class="ln-table">
+                <thead>
+                    <tr><th></th><th>What it is</th></tr>
+                </thead>
+                <tbody>
+                    <tr><th>Message(to=...)</th><td>a new message for that address</td></tr>
+                    <tr><th>msg.body</th><td>the text it carries</td></tr>
+                    <tr><th>msg.sender</th><td>who sent it; filled in by SPADE</td></tr>
+                    <tr><th>await self.send(msg)</th><td>post it and carry on</td></tr>
+                    <tr><th>await self.receive(timeout=n)</th><td>the next message, or <code>None</code> after n seconds</td></tr>
+                    <tr><th>await self.receive(timeout=math.inf)</th><td>the next message, however long it takes</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <Challenges slug={slug} items={challenges} />
+</LearnLayout>
+
+<style is:global>
+    .l8-fly {
+        animation: l8Fly 1.8s ease-in-out infinite;
+    }
+
+    @keyframes l8Fly {
+        0% { transform: translateX(0); opacity: 0; }
+        10% { opacity: 1; }
+        85% { transform: translateX(380px); opacity: 1; }
+        100% { transform: translateX(380px); opacity: 0; }
+    }
+</style>

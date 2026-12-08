@@ -1,0 +1,300 @@
+---
+import LearnLayout from '../../layouts/LearnLayout.astro';
+import StepPlayer from '../../components/learn/StepPlayer.astro';
+import SimulatedModelNote from '../../components/learn/SimulatedModelNote.astro';
+import Challenges from '../../components/learn/Challenges.astro';
+import type { Challenge } from '../../components/learn/Challenges.astro';
+import LiveCodeRunner from '../../components/LiveCodeRunner.astro';
+import type { TraceStep } from '../../components/LiveCodeRunner.astro';
+
+const slug = 'llm-memory';
+const out = (text: string): TraceStep => ({ kind: 'print', text });
+
+const captions = [
+    'A model remembers <strong>nothing</strong> between two calls. Each time, it knows only the text it is sent.',
+    'So the agent keeps the conversation — the <strong>context</strong> — and sends all of it again with every new message.',
+    'Conversations are told apart by their <code>thread</code>. Same thread, same context; a new thread starts from a blank page.',
+    'A context cannot grow for ever. A <strong>window</strong> keeps only the most recent messages — and what falls out is forgotten.',
+];
+
+const rows = [
+    { y: 46, who: 'user', text: 'My name is Ada.' },
+    { y: 86, who: 'assistant', text: 'Got it: your name is Ada.' },
+    { y: 126, who: 'user', text: 'What is my name?' },
+];
+
+const imports = (extra = '') => `import spade
+from spade_llm import ChatAgent, LLMAgent, LLMProvider
+${extra ? extra + '\n' : ''}
+
+def show(text, sender):
+    print("assistant:", text)
+
+`;
+
+const mainFor = (extraArgs: string, body: string) => `
+
+async def main():
+    assistant = LLMAgent(
+        jid="assistant@localhost",
+        password="secret",
+        provider=LLMProvider(model="ollama/llama3.1:8b"),
+        system_prompt="You are a friendly assistant.",
+${extraArgs}    )
+    user = ChatAgent("user@localhost", "secret", target_agent_jid="assistant@localhost", display_callback=show)
+
+    await assistant.start()
+    await user.start()
+
+${body}
+    await user.stop()
+    await assistant.stop()
+
+
+if __name__ == "__main__":
+    spade.run(main(), embedded_xmpp_server=True)
+`;
+
+const asks = (texts: string[]) => texts.map((t) => `    await user.ask("${t}")\n`).join('');
+
+const exampleCode = (imports() + mainFor('', asks(['My name is Ada.', 'What is my name?']))).trimEnd();
+
+const exampleTrace: TraceStep[] = [
+    { kind: 'cmd', text: 'uv run chat.py' },
+    { kind: 'msg', dir: 'out', text: 'My name is Ada.' },
+    out('assistant: Got it: your name is Ada.'),
+    { kind: 'msg', dir: 'out', text: 'What is my name?' },
+    { kind: 'sys', text: 'prompt: system + 3 messages of the same thread' },
+    out('assistant: Your name is Ada.'),
+];
+
+const windowSnippet = `from spade_llm.context import WindowSizeContext
+
+assistant = LLMAgent(
+    jid="assistant@localhost",
+    password="secret",
+    provider=provider,
+    context_management=WindowSizeContext(max_messages=20),
+)`;
+
+const KIOSK = `    for customer in ["Ada", "Bob"]:
+        await user.ask(f"My name is {customer}.")
+        await user.ask("I like maps.")
+`;
+
+const kioskProgram = (between: string) =>
+    imports() + mainFor('', KIOSK + between + '    await user.ask("What is my name?")\n');
+
+const windowProgram = (size: number) =>
+    imports('from spade_llm.context import WindowSizeContext') +
+    mainFor(
+        `        context_management=WindowSizeContext(max_messages=${size}),\n`,
+        asks(['My name is Ada.', 'I like maps.', 'What is my name?']),
+    );
+
+const challenges: Challenge[] = [
+    {
+        type: 'code',
+        id: 'new-conversation',
+        prompt: 'This chat runs on a kiosk: one customer after another uses the same <code>ChatAgent</code>. Each one should start with an assistant that knows nothing about the previous customer, but here the session never changes. Start a <strong>new conversation</strong> for every customer, before their first message.',
+        filename: 'kiosk.py',
+        command: 'uv run kiosk.py',
+        starter: kioskProgram('').replace('    for customer in ["Ada", "Bob"]:\n', '    for customer in ["Ada", "Bob"]:\n        # Each customer should start a conversation of their own\n'),
+        solution: kioskProgram('').replace('    for customer in ["Ada", "Bob"]:\n', '    for customer in ["Ada", "Bob"]:\n        user.new_conversation()\n'),
+        expected: [
+            'assistant: Got it: your name is Ada.',
+            'assistant: You said: I like maps.',
+            'assistant: Got it: your name is Bob.',
+            'assistant: You said: I like maps.',
+            'assistant: Your name is Bob.',
+        ],
+        checks: [
+            {
+                pattern: String.raw`new_conversation\(\s*\)`,
+                message: 'Start the new conversation with user.new_conversation().',
+            },
+        ],
+        hint: 'A ChatAgent has a new_conversation() method: it gives the session a new thread, so the assistant starts from a blank page. Call it at the top of the loop.',
+    },
+    {
+        type: 'choice',
+        id: 'separate',
+        prompt: 'Two <code>ChatAgent</code>s talk to the same assistant, each in its own conversation. The first one says <em>"My name is Ada."</em> Then the second one asks <em>"What is my name?"</em> What does the assistant answer?',
+        options: [
+            'That the name is Ada: the assistant has one memory for everybody.',
+            'That it does not know: the second conversation has its own, empty context.',
+            'Nothing, because an assistant can only hold one conversation at a time.',
+            'It asks the first agent for permission to share the name.',
+        ],
+        answer: 1,
+        explain: 'The agent stores one context per conversation, and the model is only ever shown the context of the conversation it is answering. What was said in another thread is simply not in the prompt — which also keeps one user\'s data out of another user\'s answers.',
+        hint: 'Think about what the prompt contains when the second agent\'s question is sent to the model.',
+    },
+    {
+        type: 'code',
+        id: 'window',
+        prompt: 'This assistant forgets the user\'s name after one line of small talk: its context window holds only <strong>2 messages</strong>. Make the window large enough for the whole conversation.',
+        filename: 'window.py',
+        command: 'uv run window.py',
+        starter: windowProgram(2),
+        solution: windowProgram(10),
+        expected: ['assistant: Got it: your name is Ada.', 'assistant: You said: I like maps.', 'assistant: Your name is Ada.'],
+        hint: 'Count what is in the context when the last question arrives: three messages from the user and two answers. max_messages has to be at least that.',
+    },
+];
+---
+
+<LearnLayout
+    slug={slug}
+    description="How a SPADE-LLM agent remembers: conversation context, threads that keep conversations apart, and context windows that limit what the model sees. With runnable Python challenges."
+>
+    <StepPlayer captions={captions}>
+        <svg class="ln-scene" viewBox="0 0 640 250" role="img" aria-label="Animation: a model that sees only one message, then the whole conversation, two separate threads, and a window that drops the oldest messages.">
+            <!-- Model -->
+            <g class="ln-sv ln-s1 ln-s2 ln-s4">
+                <rect class="ln-sc-box" x="470" y="72" width="120" height="48" rx="12" />
+                <text class="ln-sc-label" x="530" y="101">model</text>
+                <line class="ln-sc-link" x1="364" y1="96" x2="466" y2="96" />
+            </g>
+
+            <!-- One message only -->
+            <g class="ln-sv ln-s1">
+                <rect class="ln-sc-box" x="60" y="80" width="300" height="32" rx="8" />
+                <text class="ln-sc-note" x="210" y="101">user: What is my name?</text>
+                <text class="ln-sc-label" x="320" y="200">"I don't know your name."</text>
+            </g>
+
+            <!-- The whole conversation -->
+            <g class="ln-sv ln-s2 ln-s4">
+                {rows.map((r, i) => (
+                    <g class={i === 0 ? 'l14-old' : ''}>
+                        <rect class="ln-sc-box" x="60" y={r.y} width="300" height="32" rx="8" />
+                        <text class="ln-sc-note" x="210" y={r.y + 21}>{r.who}: {r.text}</text>
+                    </g>
+                ))}
+            </g>
+            <text class="ln-sc-label ln-sv ln-s2" x="320" y="200">"Your name is Ada."</text>
+
+            <!-- Two threads -->
+            <g class="ln-sv ln-s3">
+                <rect class="ln-sc-box" x="50" y="50" width="250" height="110" rx="12" />
+                <text class="ln-sc-label" x="175" y="76">thread = "chat-1"</text>
+                <text class="ln-sc-note" x="175" y="104">user: My name is Ada.</text>
+                <text class="ln-sc-note" x="175" y="124">assistant: Got it…</text>
+                <rect class="ln-sc-box" x="340" y="50" width="250" height="110" rx="12" />
+                <text class="ln-sc-label" x="465" y="76">thread = "chat-2"</text>
+                <text class="ln-sc-note" x="465" y="114">(nothing yet)</text>
+                <text class="ln-sc-note" x="320" y="200">one context per conversation</text>
+            </g>
+
+            <!-- Window -->
+            <g class="ln-sv ln-s4">
+                <rect class="l14-window" x="50" y="78" width="320" height="88" rx="12" />
+                <text class="ln-sc-note" x="210" y="186">window: the last 2 messages</text>
+                <text class="ln-sc-label" x="320" y="222">"I don't know your name."</text>
+            </g>
+        </svg>
+    </StepPlayer>
+
+    <div class="ln-prose">
+        <p>
+            Talking to an LLM agent feels like talking to something that remembers. It does not. A model is
+            a function from text to text: it keeps nothing from one call to the next. The memory you see is
+            built by the agent, which stores what was said and shows it to the model again every time. That
+            stored conversation is the <mark>context</mark>.
+        </p>
+
+        <SimulatedModelNote
+            rules={[
+                'Told <em>"My name is Ada"</em>, it can answer <em>"What is my name?"</em> — but only if the first sentence is still in the prompt it is shown.',
+            ]}
+        />
+
+        <h2>The context is the memory</h2>
+        <p>
+            Every time a message arrives, the <code>LLMAgent</code> appends it to the conversation, sends
+            the system prompt plus the whole conversation to the model, and then appends the model's reply
+            too. So when the second question arrives here, the model is shown three messages, not one:
+        </p>
+    </div>
+
+    <LiveCodeRunner
+        filename="chat.py"
+        code={exampleCode}
+        runCommand="uv run chat.py"
+        agents={[
+            { id: 'user', label: 'user@localhost', icon: 'person', color: '#2f6bff' },
+            { id: 'assistant', label: 'assistant@localhost', icon: 'stars', color: '#8b5cf6' },
+        ]}
+        trace={exampleTrace}
+    />
+
+    <div class="ln-prose">
+        <h2>One context per thread</h2>
+        <p>
+            An LLM agent keeps a separate context for each conversation, and it recognises a conversation
+            by its <mark>thread</mark> — the same field you used in the request–reply lesson. Messages with
+            the same thread continue the same conversation.
+        </p>
+        <p>
+            You did not write a thread in the example because <code>ChatAgent</code> does it for you: a
+            session is one conversation, so every message it sends carries the same thread. When the
+            person on the other side changes, <code>user.new_conversation()</code> gives the session a new
+            thread, and the assistant starts again from a blank page.
+        </p>
+        <p>
+            When you write the messages yourself, the thread is yours to set. A message with
+            <strong>no thread</strong> starts a new conversation every time — the most common reason for an
+            assistant that "forgets" what it was told a moment ago.
+        </p>
+
+        <h2>Limiting the context</h2>
+        <p>
+            Sending the whole conversation every time has a price: models accept a limited amount of text,
+            and longer prompts are slower and cost more. A <mark>context management</mark> strategy decides
+            which part of the conversation is actually sent. The simplest one is a window over the most
+            recent messages:
+        </p>
+        <pre class="ln-code">{windowSnippet}</pre>
+        <p>
+            Both the messages the agent receives and the answers it gives count towards
+            <code>max_messages</code>. The system prompt does not: it is always sent.
+        </p>
+
+        <div class="ln-callout" style="--c: #f59e0b">
+            <i class="bi bi-exclamation-triangle"></i>
+            <p>
+                <strong>Watch out</strong>
+                What leaves the window is gone as far as the model is concerned. Too small a window and the
+                agent loses the thread of the conversation; no window at all and a long conversation
+                eventually stops fitting in the model.
+            </p>
+        </div>
+
+        <h2>Beyond one run</h2>
+        <p>
+            The context lives in the agent's memory, so it disappears when the program stops. To keep the
+            conversations across restarts, give the agent a store:
+            <code>conversation_store=SQLiteConversationStore("conversations.db")</code> saves each one —
+            its history and where it was — and picks it up again when the agent comes back. SPADE-LLM can
+            also keep notes that outlive a conversation — look for <code>interaction_memory</code> and
+            <code>agent_base_memory</code> in its documentation. They all build on the same idea: whatever
+            the model should know has to be put back into its prompt.
+        </p>
+    </div>
+
+    <Challenges slug={slug} items={challenges} />
+</LearnLayout>
+
+<style is:global>
+    .ln-sp[data-step="4"] .l14-old {
+        opacity: 0.3;
+    }
+
+    .l14-window {
+        fill: none;
+        stroke: #f59e0b;
+        stroke-width: 2;
+        stroke-dasharray: 6 5;
+    }
+</style>

@@ -1,0 +1,100 @@
+---
+// Animated lesson intro: a scene (the default slot) that advances through
+// numbered steps while a caption explains each one. The player only sets
+// `data-step="N"` on its root; the lesson's own CSS decides what the scene
+// shows at each step, e.g. `.ln-sp[data-step="2"] .my-thing { opacity: 1 }`.
+interface Props {
+  captions: string[]; // trusted HTML, one per step
+  label?: string;
+  interval?: number; // ms per step while playing
+}
+
+const { captions, label = 'SPADE', interval = 5200 } = Astro.props;
+---
+
+<div class="ln-sp" data-step="1" data-steps={captions.length} data-interval={interval}>
+    <div class="ln-sp-stage"><slot /></div>
+
+    <div class="ln-sp-caption" aria-live="polite">
+        <span class="ln-sp-speaker">♠ {label}</span>
+        <div class="ln-sp-texts">
+            {captions.map((caption, i) => (
+                <p class:list={['ln-sp-text', { 'is-on': i === 0 }]} data-i={i + 1} set:html={caption} />
+            ))}
+        </div>
+    </div>
+
+    <div class="ln-sp-controls">
+        <button class="ln-sp-btn ln-sp-prev" type="button" aria-label="Previous step"><i class="bi bi-skip-start-fill"></i></button>
+        <button class="ln-sp-btn ln-sp-play" type="button" aria-label="Play"><i class="bi bi-play-fill"></i></button>
+        <button class="ln-sp-btn ln-sp-next" type="button" aria-label="Next step"><i class="bi bi-skip-end-fill"></i></button>
+        <div class="ln-sp-bar">
+            {captions.map((_, i) => (
+                <button class:list={['ln-sp-seg', { 'is-on': i === 0 }]} type="button" data-i={i + 1} aria-label={`Go to step ${i + 1}`}></button>
+            ))}
+        </div>
+        <span class="ln-sp-count">1/{captions.length}</span>
+    </div>
+</div>
+
+<script>
+    document.querySelectorAll<HTMLElement>('.ln-sp').forEach((root) => {
+        const steps = Number(root.dataset.steps || 1);
+        const interval = Number(root.dataset.interval || 5200);
+        const playBtn = root.querySelector<HTMLButtonElement>('.ln-sp-play')!;
+        const count = root.querySelector<HTMLElement>('.ln-sp-count')!;
+        const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        let step = 1;
+        let timer: number | undefined;
+
+        const show = (n: number) => {
+            step = Math.max(1, Math.min(steps, n));
+            root.dataset.step = String(step);
+            root.querySelectorAll<HTMLElement>('.ln-sp-text').forEach((el) => {
+                el.classList.toggle('is-on', Number(el.dataset.i) === step);
+            });
+            root.querySelectorAll<HTMLElement>('.ln-sp-seg').forEach((el) => {
+                const i = Number(el.dataset.i);
+                el.classList.toggle('is-on', i === step);
+                el.classList.toggle('is-past', i < step);
+            });
+            count.textContent = `${step}/${steps}`;
+        };
+
+        const setPlaying = (on: boolean) => {
+            window.clearInterval(timer);
+            timer = undefined;
+            if (on) {
+                timer = window.setInterval(() => {
+                    if (step >= steps) setPlaying(false);
+                    else show(step + 1);
+                }, interval);
+            }
+            playBtn.innerHTML = on ? '<i class="bi bi-pause-fill"></i>' : '<i class="bi bi-play-fill"></i>';
+            playBtn.setAttribute('aria-label', on ? 'Pause' : 'Play');
+        };
+
+        playBtn.addEventListener('click', () => {
+            if (timer) return setPlaying(false);
+            if (step >= steps) show(1);
+            setPlaying(true);
+        });
+        root.querySelector('.ln-sp-prev')!.addEventListener('click', () => { setPlaying(false); show(step - 1); });
+        root.querySelector('.ln-sp-next')!.addEventListener('click', () => { setPlaying(false); show(step + 1); });
+        root.querySelectorAll<HTMLElement>('.ln-sp-seg').forEach((seg) => {
+            seg.addEventListener('click', () => { setPlaying(false); show(Number(seg.dataset.i)); });
+        });
+
+        // Start playing the first time the player scrolls into view.
+        if (!reduced) {
+            let started = false;
+            new IntersectionObserver((entries, io) => {
+                if (entries.some((e) => e.isIntersecting) && !started) {
+                    started = true;
+                    setPlaying(true);
+                    io.disconnect();
+                }
+            }, { threshold: 0.5 }).observe(root);
+        }
+    });
+</script>

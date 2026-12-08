@@ -1,0 +1,564 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import Navbar from '../../components/Navbar.astro';
+import Footer from '../../components/Footer.astro';
+import { sections, totalLessons, firstLesson, titleHtml, pad2 } from '../../data/learn';
+import '../../styles/learn.css';
+
+const steps = [
+    {
+        icon: 'book',
+        title: 'Read the lesson',
+        text: 'Short explanations, an animated walkthrough of the idea and examples you can replay with one click.',
+    },
+    {
+        icon: 'code-slash',
+        title: 'Solve the challenges',
+        text: 'Every lesson ends with a few challenges. Your code runs as real Python in the browser, you see the actual output or error, and you can ask for a hint.',
+    },
+    {
+        icon: 'patch-check',
+        title: 'Pass the section quiz',
+        text: 'Each section closes with a short quiz that checks you can put its lessons together.',
+        soon: true,
+    },
+];
+
+const faqs = [
+    {
+        q: 'Is the course free?',
+        a: 'Yes. Learn SPADE is free and open, like SPADE itself. There is nothing to pay and nothing to unlock.',
+    },
+    {
+        q: 'Do I need an account?',
+        a: 'No. Your progress is stored in your own browser, so you can start right away. It also means progress does not follow you to another device.',
+    },
+    {
+        q: 'What do I need to know before starting?',
+        a: 'Basic Python: functions, classes and a first contact with <code>async</code>/<code>await</code>. You do not need to know anything about agents or multi-agent systems — the course starts there.',
+    },
+    {
+        q: 'Does the code really run in my browser?',
+        a: 'The challenges do: your code runs as real Python inside this tab, with nothing to install. A real SPADE agent talks over XMPP, which a browser page cannot do, so here it runs against <em>spade-lite</em> — the same API, with messages delivered in memory instead of over the network. In the LLM lessons there is no language model in the page either: a small simulated model with fixed rules stands in for it, and each of those lessons says so. The longer worked examples replay the output of the program. The code you write is the code you would run on your machine after <code>uv add spade</code>.',
+    },
+];
+---
+
+<BaseLayout
+    title="Learn SPADE — Free Interactive Course on Multi-Agent Systems in Python"
+    description={`Learn SPADE from zero: a free, interactive course of ${totalLessons} lessons on building multi-agent systems in Python — agents, behaviours, messaging, LLM agents, BDI and deployment.`}
+>
+    <Navbar />
+
+    <div class="ln">
+        <!-- Hero -->
+        <section class="lnh-hero">
+            <div class="container">
+                <div class="row align-items-center g-5">
+                    <div class="col-lg-6">
+                        <div class="lnh-kicker">Free course · {totalLessons} lessons · Interactive</div>
+                        <h1 class="lnh-title">Learn <span>SPADE</span><br />from zero</h1>
+                        <p class="lnh-sub">
+                            Build multi-agent systems in Python, one short lesson at a time. Start with a single
+                            agent that says hello and finish with teams of LLM agents that negotiate, remember
+                            and use tools.
+                        </p>
+                        <div class="d-flex gap-2 flex-wrap">
+                            <a href={`/learn/${firstLesson.slug}`} class="btn btn-light btn-lg px-4">
+                                Start the first lesson<i class="bi bi-arrow-right ms-2"></i>
+                            </a>
+                            <a href="#syllabus" class="btn btn-outline-light btn-lg px-4">Browse the syllabus</a>
+                        </div>
+                    </div>
+
+                    <div class="col-lg-6">
+                        <div class="lnh-window" aria-hidden="true">
+                            <div class="lnh-window-bar"><span class="lnh-dots"></span>hello_agent.py</div>
+<pre class="lnh-code"><span class="k">class</span> <span class="t">HelloAgent</span>(Agent):
+    <span class="k">class</span> <span class="t">SayHello</span>(OneShotBehaviour):
+        <span class="k">async def</span> <span class="f">run</span>(self):
+            <span class="f">print</span>(<span class="s">"Hello, agents!"</span>)
+            <span class="k">await</span> self.agent.<span class="f">stop</span>()
+
+    <span class="k">async def</span> <span class="f">setup</span>(self):
+        self.<span class="f">add_behaviour</span>(self.<span class="f">SayHello</span>())</pre>
+                            <div class="lnh-term"><span class="p">$</span> uv run hello_agent.py
+<span class="o">Hello, agents!</span><span class="lnh-caret"></span></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- How it works -->
+        <section class="py-5 lnh-section">
+            <div class="container">
+                <div class="text-center mb-5">
+                    <div class="ln-kicker mb-2">How it works</div>
+                    <h2 class="fw-bold">Read, practise, move on</h2>
+                </div>
+                <div class="row g-4">
+                    {steps.map((step, i) => (
+                        <div class="col-md-4">
+                            <div class="lnh-step">
+                                <div class="lnh-step-top">
+                                    <span class="lnh-step-num">{pad2(i + 1)}</span>
+                                    <i class={`bi bi-${step.icon}`}></i>
+                                </div>
+                                <h3>{step.title}{step.soon && <span class="lnh-soon">coming soon</span>}</h3>
+                                <p>{step.text}</p>
+                            </div>
+                        </div>
+                    ))}
+                </div>
+            </div>
+        </section>
+
+        <!-- Syllabus -->
+        <section class="py-5 lnh-section lnh-alt" id="syllabus">
+            <div class="container">
+                <div class="text-center mb-5">
+                    <div class="ln-kicker mb-2">Syllabus</div>
+                    <h2 class="fw-bold">{totalLessons} lessons to learn SPADE</h2>
+                    <p class="lead text-muted">
+                        From your first agent to LLM agents, negotiation protocols and a real deployment.
+                    </p>
+                </div>
+                <div class="row g-4">
+                    {sections.map((section, i) => (
+                        <div class="col-lg-6">
+                            <div class="lnh-card" style={`--c:${section.color}`}>
+                                <div class="lnh-card-head">
+                                    <span class="lnh-card-num">{pad2(i + 1)}</span>
+                                    <div class="lnh-card-titles">
+                                        <h3>{section.title}</h3>
+                                        <p>{section.blurb}</p>
+                                    </div>
+                                    <span class="lnh-card-icon"><i class={`bi bi-${section.icon}`}></i></span>
+                                </div>
+                                <ol class="lnh-lessons">
+                                    {section.lessons.map((lesson) => (
+                                        <li>
+                                            {lesson.ready ? (
+                                                <a href={`/learn/${lesson.slug}`} data-slug={lesson.slug} data-total={lesson.exercises ?? 0}>
+                                                    <span set:html={titleHtml(lesson.title)} />
+                                                    <span class="lnh-lesson-state">start →</span>
+                                                </a>
+                                            ) : (
+                                                <span class="lnh-lesson-off">
+                                                    <span set:html={titleHtml(lesson.title)} />
+                                                    <span class="lnh-lesson-state">soon</span>
+                                                </span>
+                                            )}
+                                        </li>
+                                    ))}
+                                </ol>
+                            </div>
+                        </div>
+                    ))}
+                </div>
+            </div>
+        </section>
+
+        <!-- FAQ -->
+        <section class="py-5 lnh-section">
+            <div class="container">
+                <div class="text-center mb-5">
+                    <div class="ln-kicker mb-2">Before you start</div>
+                    <h2 class="fw-bold">Frequently asked questions</h2>
+                </div>
+                <div class="lnh-faq">
+                    {faqs.map((faq) => (
+                        <details>
+                            <summary>{faq.q}<i class="bi bi-plus-lg"></i></summary>
+                            <p set:html={faq.a} />
+                        </details>
+                    ))}
+                </div>
+                <div class="text-center mt-5">
+                    <a href={`/learn/${firstLesson.slug}`} class="btn btn-primary btn-lg px-4">
+                        Start the first lesson<i class="bi bi-arrow-right ms-2"></i>
+                    </a>
+                </div>
+            </div>
+        </section>
+    </div>
+
+    <Footer />
+</BaseLayout>
+
+<script>
+    import { solvedIn } from '../../scripts/learnProgress';
+
+    // Reflect saved progress on the lessons that are already published.
+    document.querySelectorAll<HTMLElement>('.lnh-lessons a[data-slug]').forEach((a) => {
+        const total = Number(a.dataset.total || 0);
+        const done = Math.min(solvedIn(a.dataset.slug || '').length, total);
+        const state = a.querySelector('.lnh-lesson-state');
+        if (!state || !done) return;
+        state.textContent = done >= total ? 'done ✓' : `${done}/${total} →`;
+        a.classList.toggle('is-done', done >= total);
+    });
+</script>
+
+<style>
+    /* ---- Hero (always dark, like the other landing heroes) ---- */
+    .lnh-hero {
+        background:
+            radial-gradient(ellipse 60% 120% at 15% 0%, rgba(47, 107, 255, 0.4), transparent 60%),
+            radial-gradient(ellipse 50% 120% at 90% 100%, rgba(16, 185, 129, 0.22), transparent 60%),
+            #0b1228;
+        color: #fff;
+        padding: 6rem 0 5.5rem;
+        position: relative;
+        overflow: hidden;
+    }
+
+    .lnh-hero::before {
+        content: '';
+        position: absolute;
+        inset: 0;
+        background-image:
+            linear-gradient(rgba(255, 255, 255, 0.04) 1px, transparent 1px),
+            linear-gradient(90deg, rgba(255, 255, 255, 0.04) 1px, transparent 1px);
+        background-size: 48px 48px;
+        mask-image: radial-gradient(ellipse 70% 70% at 50% 40%, black 30%, transparent 75%);
+        -webkit-mask-image: radial-gradient(ellipse 70% 70% at 50% 40%, black 30%, transparent 75%);
+        pointer-events: none;
+    }
+
+    .lnh-hero .container {
+        position: relative;
+    }
+
+    .lnh-kicker {
+        font-family: var(--font-mono);
+        font-size: 0.78rem;
+        font-weight: 600;
+        letter-spacing: 0.2em;
+        text-transform: uppercase;
+        color: #7dd3fc;
+        margin-bottom: 1.2rem;
+    }
+
+    .lnh-title {
+        font-size: clamp(2.8rem, 1.8rem + 4.2vw, 4.6rem);
+        letter-spacing: -0.035em;
+        line-height: 1.02;
+        color: #fff !important;
+        margin-bottom: 1.3rem;
+    }
+
+    .lnh-title span {
+        background: linear-gradient(135deg, #5b8cff, #22d3ee 55%, #34d399);
+        -webkit-background-clip: text;
+        background-clip: text;
+        -webkit-text-fill-color: transparent;
+    }
+
+    .lnh-sub {
+        font-size: 1.13rem;
+        line-height: 1.75;
+        color: rgba(230, 236, 247, 0.82);
+        max-width: 52ch;
+        margin-bottom: 2rem;
+    }
+
+    .lnh-window {
+        border-radius: 18px;
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        background: rgba(7, 12, 28, 0.82);
+        box-shadow: 0 30px 70px -20px rgba(0, 0, 0, 0.6);
+        overflow: hidden;
+        font-family: var(--font-mono);
+        font-size: 0.82rem;
+    }
+
+    .lnh-window-bar {
+        display: flex;
+        align-items: center;
+        padding: 0.65rem 0.95rem;
+        color: #93a1b8;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+        background: rgba(255, 255, 255, 0.03);
+    }
+
+    .lnh-dots {
+        width: 11px;
+        height: 11px;
+        border-radius: 50%;
+        background: #ff5f57;
+        box-shadow: 18px 0 0 #febc2e, 36px 0 0 #28c840;
+        margin-right: 52px;
+    }
+
+    .lnh-code {
+        margin: 0;
+        padding: 1.1rem 1.2rem;
+        color: #e6ecf7;
+        line-height: 1.7;
+        overflow-x: auto;
+        background: transparent;
+    }
+
+    .lnh-code .k { color: #c4b5fd; }
+    .lnh-code .t { color: #7dd3fc; }
+    .lnh-code .f { color: #93c5fd; }
+    .lnh-code .s { color: #6ee7b7; }
+
+    .lnh-term {
+        white-space: pre-wrap;
+        padding: 0.9rem 1.2rem 1.1rem;
+        border-top: 1px solid rgba(255, 255, 255, 0.08);
+        background: rgba(0, 0, 0, 0.35);
+        color: #93a1b8;
+        line-height: 1.7;
+    }
+
+    .lnh-term .p { color: #34d399; font-weight: 700; }
+    .lnh-term .o { color: #fff; font-weight: 600; }
+
+    .lnh-caret {
+        display: inline-block;
+        width: 0.55em;
+        height: 1.05em;
+        margin-left: 0.25em;
+        vertical-align: text-bottom;
+        background: #34d399;
+        animation: lnhBlink 1s steps(2) infinite;
+    }
+
+    @keyframes lnhBlink {
+        50% { opacity: 0; }
+    }
+
+    /* ---- Sections ---- */
+    .lnh-section {
+        background: var(--ln-bg);
+    }
+
+    .lnh-alt {
+        background: var(--ln-alt);
+    }
+
+    .lnh-step,
+    .lnh-card {
+        height: 100%;
+        background: var(--ln-card);
+        border: 1px solid var(--ln-border);
+        border-radius: var(--radius-lg);
+        padding: 1.5rem;
+        box-shadow: var(--shadow-sm);
+        transition: transform 0.3s var(--ease-spring), box-shadow 0.3s ease, border-color 0.3s ease;
+    }
+
+    .lnh-step:hover,
+    .lnh-card:hover {
+        transform: translateY(-4px);
+        box-shadow: var(--shadow-md);
+    }
+
+    .lnh-step-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 1rem;
+        color: var(--ln-accent);
+        font-size: 1.5rem;
+    }
+
+    .lnh-step-num {
+        font-family: var(--font-mono);
+        font-size: 2rem;
+        font-weight: 600;
+        line-height: 1;
+        background: var(--gradient-brand);
+        -webkit-background-clip: text;
+        background-clip: text;
+        -webkit-text-fill-color: transparent;
+    }
+
+    .lnh-step h3 {
+        font-size: 1.2rem;
+        margin-bottom: 0.5rem;
+    }
+
+    .lnh-step p {
+        color: var(--ln-muted);
+        line-height: 1.7;
+        margin: 0;
+    }
+
+    .lnh-soon {
+        font-family: var(--font-mono);
+        font-size: 0.6rem;
+        font-weight: 700;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+        color: var(--ln-muted);
+        border: 1px solid var(--ln-border);
+        border-radius: 50rem;
+        padding: 0.15rem 0.5rem;
+        margin-left: 0.5rem;
+        vertical-align: middle;
+        white-space: nowrap;
+    }
+
+    .lnh-card:hover {
+        border-color: color-mix(in srgb, var(--c) 45%, transparent);
+    }
+
+    .lnh-card-head {
+        display: flex;
+        align-items: flex-start;
+        gap: 0.9rem;
+        margin-bottom: 1rem;
+    }
+
+    .lnh-card-num {
+        font-family: var(--font-mono);
+        font-size: 1.6rem;
+        font-weight: 600;
+        line-height: 1.1;
+        color: var(--c);
+    }
+
+    .lnh-card-titles {
+        flex: 1;
+        min-width: 0;
+    }
+
+    .lnh-card-titles h3 {
+        font-size: 1.25rem;
+        margin: 0 0 0.2rem;
+    }
+
+    .lnh-card-titles p {
+        font-size: 0.92rem;
+        line-height: 1.55;
+        color: var(--ln-muted);
+        margin: 0;
+    }
+
+    .lnh-card-icon {
+        flex-shrink: 0;
+        width: 42px;
+        height: 42px;
+        border-radius: 12px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 1.15rem;
+        color: var(--c);
+        background: color-mix(in srgb, var(--c) 14%, transparent);
+    }
+
+    .lnh-lessons {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        border-top: 1px solid var(--ln-border);
+    }
+
+    .lnh-lessons li {
+        border-bottom: 1px solid var(--ln-border);
+    }
+
+    .lnh-lessons li:last-child {
+        border-bottom: none;
+    }
+
+    .lnh-lessons a,
+    .lnh-lesson-off {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 0.75rem;
+        padding: 0.6rem 0.2rem;
+        font-size: 0.95rem;
+        line-height: 1.45;
+        text-decoration: none;
+    }
+
+    .lnh-lessons a {
+        color: var(--ln-text);
+        font-weight: 600;
+    }
+
+    .lnh-lessons a:hover {
+        color: var(--ln-accent);
+    }
+
+    .lnh-lesson-off {
+        color: var(--ln-muted);
+    }
+
+    .lnh-lesson-state {
+        flex-shrink: 0;
+        font-family: var(--font-mono);
+        font-size: 0.72rem;
+        font-weight: 600;
+        color: var(--ln-muted);
+    }
+
+    .lnh-lessons a .lnh-lesson-state {
+        color: var(--ln-accent);
+    }
+
+    .lnh-lessons a.is-done .lnh-lesson-state {
+        color: var(--ln-ok);
+    }
+
+    /* ---- FAQ ---- */
+    .lnh-faq {
+        max-width: 780px;
+        margin: 0 auto;
+        display: grid;
+        gap: 0.75rem;
+    }
+
+    .lnh-faq details {
+        background: var(--ln-card);
+        border: 1px solid var(--ln-border);
+        border-radius: var(--radius-md);
+        padding: 0 1.2rem;
+    }
+
+    .lnh-faq summary {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 1rem;
+        padding: 1rem 0;
+        font-family: var(--font-display);
+        font-weight: 600;
+        font-size: 1.05rem;
+        cursor: pointer;
+        list-style: none;
+    }
+
+    .lnh-faq summary::-webkit-details-marker {
+        display: none;
+    }
+
+    .lnh-faq summary i {
+        color: var(--ln-accent);
+        transition: transform 0.25s ease;
+    }
+
+    .lnh-faq details[open] summary i {
+        transform: rotate(45deg);
+    }
+
+    .lnh-faq p {
+        color: var(--ln-muted);
+        line-height: 1.75;
+        margin: 0 0 1.1rem;
+    }
+
+    .lnh-faq summary:focus-visible {
+        outline: 2px solid var(--ln-accent);
+        outline-offset: 4px;
+        border-radius: 6px;
+    }
+</style>

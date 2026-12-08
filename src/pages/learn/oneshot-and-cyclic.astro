@@ -1,0 +1,294 @@
+---
+import LearnLayout from '../../layouts/LearnLayout.astro';
+import StepPlayer from '../../components/learn/StepPlayer.astro';
+import Challenges from '../../components/learn/Challenges.astro';
+import type { Challenge } from '../../components/learn/Challenges.astro';
+import LiveCodeRunner from '../../components/LiveCodeRunner.astro';
+import type { TraceStep } from '../../components/LiveCodeRunner.astro';
+
+const slug = 'oneshot-and-cyclic';
+const out = (text: string): TraceStep => ({ kind: 'print', text });
+
+const captions = [
+    'A <strong>behaviour</strong> is a task that belongs to an agent. You write its <code>run()</code> method; the agent runs it.',
+    'A <strong>OneShotBehaviour</strong> executes <code>run()</code> exactly once, and then it is finished.',
+    'A <strong>CyclicBehaviour</strong> never finishes by itself: as soon as <code>run()</code> returns, SPADE calls it again.',
+    'An agent can have <strong>several behaviours at once</strong>. They take turns: whenever one of them awaits, another gets to run.',
+];
+
+const exampleCode = `import asyncio
+import spade
+from spade.agent import Agent
+from spade.behaviour import CyclicBehaviour, OneShotBehaviour
+
+
+class CounterAgent(Agent):
+    class Greet(OneShotBehaviour):
+        async def run(self):
+            print("Hello, I will count to 3")
+
+    class Count(CyclicBehaviour):
+        async def run(self):
+            self.agent.counter += 1
+            print("count", self.agent.counter)
+            if self.agent.counter == 3:
+                self.kill()
+            await asyncio.sleep(0.5)
+
+    async def setup(self):
+        self.counter = 0
+        self.add_behaviour(self.Greet())
+        self.add_behaviour(self.Count())
+
+
+async def main():
+    agent = CounterAgent("counter@localhost", "secret")
+    await agent.start()
+    await asyncio.sleep(3)
+    print("still alive?", agent.is_alive())
+    await agent.stop()
+
+
+if __name__ == "__main__":
+    spade.run(main(), embedded_xmpp_server=True)`;
+
+const exampleTrace: TraceStep[] = [
+    { kind: 'cmd', text: 'uv run counter_agent.py' },
+    out('Hello, I will count to 3'),
+    out('count 1'),
+    out('count 2'),
+    out('count 3'),
+    { kind: 'sys', text: 'Count was killed; the agent keeps running' },
+    out('still alive? True'),
+];
+
+const countHead = `import asyncio
+import spade
+from spade.agent import Agent
+from spade.behaviour import CyclicBehaviour
+
+
+class CounterAgent(Agent):
+    class Count(CyclicBehaviour):
+        async def run(self):
+            self.agent.counter += 1
+            print("count", self.agent.counter)
+`;
+const countTail = `            await asyncio.sleep(0.2)
+
+    async def setup(self):
+        self.counter = 0
+        self.add_behaviour(self.Count())
+
+
+async def main():
+    agent = CounterAgent("counter@localhost", "secret")
+    await agent.start()
+    await spade.wait_until_finished(agent)
+
+
+if __name__ == "__main__":
+    spade.run(main(), embedded_xmpp_server=True)
+`;
+
+const greetHead = `import spade
+from spade.agent import Agent
+from spade.behaviour import OneShotBehaviour
+
+
+class WorkerAgent(Agent):
+    class Greet(OneShotBehaviour):
+        async def run(self):
+            print("Hello!")
+
+    class Work(OneShotBehaviour):
+        async def run(self):
+            print("Working")
+            await self.agent.stop()
+
+    async def setup(self):
+`;
+const greetTail = `        self.add_behaviour(self.Work())
+
+
+async def main():
+    agent = WorkerAgent("worker@localhost", "secret")
+    await agent.start()
+    await spade.wait_until_finished(agent)
+
+
+if __name__ == "__main__":
+    spade.run(main(), embedded_xmpp_server=True)
+`;
+
+const challenges: Challenge[] = [
+    {
+        type: 'code',
+        id: 'stop-at-three',
+        prompt: 'This agent counts forever, so the program never ends. Make it <strong>stop the agent</strong> as soon as the counter reaches 3.',
+        filename: 'counter_agent.py',
+        command: 'uv run counter_agent.py',
+        starter: countHead + '            # Stop the agent once the counter reaches 3\n' + countTail,
+        solution: countHead + '            if self.agent.counter == 3:\n                await self.agent.stop()\n' + countTail,
+        expected: ['count 1', 'count 2', 'count 3'],
+        timeoutMs: 4000,
+        hint: 'A behaviour reaches its agent through self.agent. Compare the counter with 3 and, if it matches, await the agent\'s stop().',
+    },
+    {
+        type: 'choice',
+        id: 'kill',
+        prompt: 'Inside <code>run()</code>, a cyclic behaviour calls <code>self.kill()</code> and there are still two lines of code below it. What happens?',
+        options: [
+            'The behaviour is interrupted immediately; the two lines never run.',
+            'The two lines run, and then <code>run()</code> is not called again.',
+            'The whole agent stops.',
+            'Nothing: <code>kill()</code> only works when called from <code>main()</code>.',
+        ],
+        answer: 1,
+        explain: '<code>kill()</code> marks the behaviour as finished. The current pass through <code>run()</code> completes normally, and SPADE simply does not start another one. The agent and its other behaviours are untouched. (Only a wait for a message, or for the next period of a periodic behaviour, is interrupted.)',
+        hint: 'Look at the example: after kill() there is still an asyncio.sleep in the same run().',
+    },
+    {
+        type: 'code',
+        id: 'two-behaviours',
+        prompt: 'The <code>Greet</code> behaviour is defined, but the agent never uses it. Make the agent greet <strong>before</strong> it starts working.',
+        filename: 'worker_agent.py',
+        command: 'uv run worker_agent.py',
+        starter: greetHead + '        # Greet is defined above, but nobody adds it\n' + greetTail,
+        solution: greetHead + '        self.add_behaviour(self.Greet())\n' + greetTail,
+        expected: ['Hello!', 'Working'],
+        hint: 'Behaviours start in the order in which they are added in setup(). Work stops the agent, so Greet has to go first.',
+    },
+];
+---
+
+<LearnLayout
+    slug={slug}
+    description="Learn the two basic SPADE behaviours: OneShotBehaviour, which runs once, and CyclicBehaviour, which repeats until it is killed. With runnable Python challenges."
+>
+    <StepPlayer captions={captions}>
+        <svg class="ln-scene" viewBox="0 0 640 250" role="img" aria-label="Animation: an agent with a behaviour; a one-shot behaviour that runs once; a cyclic behaviour that repeats; and both running together.">
+            <g class="ln-sc-agent" transform="translate(100 125)">
+                <circle r="30" /><text class="ln-sc-glyph" y="11">♠</text><text class="ln-sc-label" y="52">agent</text>
+            </g>
+
+            <g class="ln-sv ln-s1">
+                <line class="ln-sc-link" x1="134" y1="125" x2="260" y2="125" />
+                <rect class="ln-sc-box" x="260" y="98" width="200" height="54" rx="14" />
+                <text class="ln-sc-label" x="360" y="121">behaviour</text>
+                <text class="ln-sc-note" x="360" y="140">async def run(self)</text>
+            </g>
+
+            <g class="ln-sv ln-s2 ln-s4">
+                <path class="ln-sc-link" d="M132 112 L226 78" />
+                <text class="ln-sc-label" x="270" y="80">OneShot</text>
+                <rect class="ln-sc-box ln-sc-box-on" x="320" y="60" width="70" height="30" rx="8" />
+                <text class="ln-sc-on-text" x="355" y="80">run()</text>
+                <text class="ln-sc-note" x="436" y="80">✓ finished</text>
+            </g>
+
+            <g class="ln-sv ln-s3 ln-s4">
+                <path class="ln-sc-link" d="M132 138 L226 172" />
+                <text class="ln-sc-label" x="270" y="180">Cyclic</text>
+                {[320, 400, 480].map((x, i) => (
+                    <g class="l4-run" style={`animation-delay:${i * 0.8}s`}>
+                        <rect class="ln-sc-box ln-sc-box-on" x={x} y="160" width="70" height="30" rx="8" />
+                        <text class="ln-sc-on-text" x={x + 35} y="180">run()</text>
+                    </g>
+                ))}
+                <text class="ln-sc-label" x="580" y="180">…</text>
+            </g>
+        </svg>
+    </StepPlayer>
+
+    <div class="ln-prose">
+        <p>
+            An agent on its own does nothing. Everything an agent <em>does</em> lives in its
+            <mark>behaviours</mark>: small classes with a <code>run()</code> method that you attach to the agent
+            in <code>setup()</code>. SPADE comes with several kinds, and they differ in one thing only —
+            <em>when</em> <code>run()</code> is executed. This lesson covers the two you will use most.
+        </p>
+
+        <h2>Once, or again and again</h2>
+        <div class="ln-table-wrap">
+            <table class="ln-table">
+                <thead>
+                    <tr><th></th><th>OneShotBehaviour</th><th>CyclicBehaviour</th></tr>
+                </thead>
+                <tbody>
+                    <tr><th>run() is executed</th><td>once</td><td>repeatedly, with no end</td></tr>
+                    <tr><th>It finishes</th><td>when <code>run()</code> returns</td><td>only when it is killed</td></tr>
+                    <tr><th>Typical use</th><td>send one message, do one job</td><td>wait for messages, keep watching something</td></tr>
+                </tbody>
+            </table>
+        </div>
+        <p>This agent has one of each. Run it and watch which lines repeat:</p>
+    </div>
+
+    <LiveCodeRunner
+        filename="counter_agent.py"
+        code={exampleCode}
+        runCommand="uv run counter_agent.py"
+        agents={[{ id: 'counter', label: 'counter@localhost', icon: 'arrow-repeat', color: '#06b6d4' }]}
+        trace={exampleTrace}
+    />
+
+    <div class="ln-prose">
+        <h2>Reaching the agent from a behaviour</h2>
+        <p>
+            Inside a behaviour, <code>self</code> is the behaviour, not the agent. The agent is
+            <code>self.agent</code>. That is how <code>Count</code> reads and updates the counter that
+            <code>setup()</code> created, and it is how any behaviour stops its agent with
+            <code>await self.agent.stop()</code>.
+        </p>
+
+        <h2>Ending a cyclic behaviour</h2>
+        <p>
+            A cyclic behaviour ends when someone calls its <code>kill()</code> method — usually the behaviour
+            itself, with <code>self.kill()</code>, once its job is done. Two details matter:
+        </p>
+        <ul>
+            <li>
+                <strong><code>kill()</code> does not cut your code short.</strong> The rest of the
+                current <code>run()</code> still executes; SPADE just does not call it again. The one
+                exception is a behaviour that is <em>waiting for a message</em>: that wait ends at once,
+                as you will see in the lesson on messages.
+            </li>
+            <li>
+                <strong>Killing a behaviour does not stop the agent.</strong> In the example the agent is
+                still alive after the count ends, until <code>main()</code> stops it.
+            </li>
+        </ul>
+
+        <div class="ln-callout" style="--c: #f59e0b">
+            <i class="bi bi-exclamation-triangle"></i>
+            <p>
+                <strong>Watch out</strong>
+                Every pass through a cyclic <code>run()</code> should <code>await</code> something — a pause, a
+                message, some work. A <code>run()</code> that never awaits spins as fast as the machine allows
+                and gives the agent's other behaviours no chance to run.
+            </p>
+        </div>
+
+        <h2>Several behaviours at once</h2>
+        <p>
+            <code>setup()</code> can add as many behaviours as the agent needs. They all run concurrently, and
+            they start in the order in which they were added. They are not threads: only one of them is
+            executing at any instant, and they swap at each <code>await</code>. That is why the code in a
+            behaviour never needs locks — and why a behaviour that does not await holds everyone else up.
+        </p>
+    </div>
+
+    <Challenges slug={slug} items={challenges} />
+</LearnLayout>
+
+<style is:global>
+    .l4-run {
+        animation: l4Run 2.4s linear infinite;
+    }
+
+    @keyframes l4Run {
+        0%, 33% { opacity: 1; }
+        34%, 100% { opacity: 0.3; }
+    }
+</style>

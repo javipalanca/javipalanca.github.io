@@ -1,0 +1,316 @@
+---
+import LearnLayout from '../../layouts/LearnLayout.astro';
+import StepPlayer from '../../components/learn/StepPlayer.astro';
+import Challenges from '../../components/learn/Challenges.astro';
+import type { Challenge } from '../../components/learn/Challenges.astro';
+import LiveCodeRunner from '../../components/LiveCodeRunner.astro';
+import type { TraceStep } from '../../components/LiveCodeRunner.astro';
+
+const slug = 'behaviour-lifecycle';
+const out = (text: string): TraceStep => ({ kind: 'print', text });
+
+const captions = [
+    '<code>on_start()</code> runs <strong>once</strong>, before the first <code>run()</code>. It is where a behaviour prepares what it needs.',
+    'Then <code>run()</code> does the work — once for a one-shot, again and again for a cyclic or periodic behaviour.',
+    '<code>kill()</code> asks the behaviour to finish. No new <code>run()</code> starts; one that is waiting for a message stops waiting.',
+    '<code>on_end()</code> runs <strong>once</strong>, after the last <code>run()</code>. Whoever was waiting on <code>join()</code> continues, and <code>exit_code</code> says how it went.',
+];
+
+const stages = [
+    { x: 120, label: 'on_start()', steps: 'ln-s1' },
+    { x: 320, label: 'run()', steps: 'ln-s2 ln-s3' },
+    { x: 520, label: 'on_end()', steps: 'ln-s4' },
+];
+
+const exampleCode = `import asyncio
+import spade
+from spade.agent import Agent
+from spade.behaviour import CyclicBehaviour
+
+
+class RocketAgent(Agent):
+    class Countdown(CyclicBehaviour):
+        async def on_start(self):
+            print("on_start: fuelling")
+            self.remaining = 3
+
+        async def run(self):
+            print(self.remaining)
+            self.remaining -= 1
+            if self.remaining == 0:
+                self.kill(exit_code="liftoff")
+            await asyncio.sleep(0.5)
+
+        async def on_end(self):
+            print("on_end: tower clear")
+
+    async def setup(self):
+        self.countdown = self.Countdown()
+        self.add_behaviour(self.countdown)
+
+
+async def main():
+    agent = RocketAgent("rocket@localhost", "secret")
+    await agent.start()
+
+    await agent.countdown.join()
+    print("exit code:", agent.countdown.exit_code)
+    await agent.stop()
+
+
+if __name__ == "__main__":
+    spade.run(main(), embedded_xmpp_server=True)`;
+
+const exampleTrace: TraceStep[] = [
+    { kind: 'cmd', text: 'uv run rocket_agent.py' },
+    out('on_start: fuelling'),
+    out('3'),
+    out('2'),
+    out('1'),
+    out('on_end: tower clear'),
+    { kind: 'sys', text: 'join() returns in main()' },
+    out('exit code: liftoff'),
+];
+
+const counterHead = `import spade
+from spade.agent import Agent
+from spade.behaviour import CyclicBehaviour
+
+
+class CounterAgent(Agent):
+    class Counter(CyclicBehaviour):
+`;
+const counterTail = `        async def run(self):
+            self.count += 1
+            print(self.count)
+            if self.count == 3:
+                self.kill()
+
+    async def setup(self):
+        self.counter = self.Counter()
+        self.add_behaviour(self.counter)
+
+
+async def main():
+    agent = CounterAgent("counter@localhost", "secret")
+    await agent.start()
+    await agent.counter.join()
+    print("done")
+    await agent.stop()
+
+
+if __name__ == "__main__":
+    spade.run(main(), embedded_xmpp_server=True)
+`;
+
+const adderHead = `import spade
+from spade.agent import Agent
+from spade.behaviour import OneShotBehaviour
+
+
+class MathAgent(Agent):
+    class Add(OneShotBehaviour):
+        async def run(self):
+            total = 40 + 2
+`;
+const adderTail = `
+    async def setup(self):
+        self.adder = self.Add()
+        self.add_behaviour(self.adder)
+
+
+async def main():
+    agent = MathAgent("math@localhost", "secret")
+    await agent.start()
+    await agent.adder.join()
+    print("result:", agent.adder.exit_code)
+    await agent.stop()
+
+
+if __name__ == "__main__":
+    spade.run(main(), embedded_xmpp_server=True)
+`;
+
+const challenges: Challenge[] = [
+    {
+        type: 'code',
+        id: 'on-start',
+        prompt: 'Run this program and read the error: <code>run()</code> uses <code>self.count</code>, but nothing ever creates it. Give the behaviour an <code>on_start()</code> that sets the count to 0.',
+        filename: 'counter_agent.py',
+        command: 'uv run counter_agent.py',
+        starter: counterHead + '        # Add an on_start() here that sets self.count to 0\n\n' + counterTail,
+        solution: counterHead + '        async def on_start(self):\n            self.count = 0\n\n' + counterTail,
+        expected: ['1', '2', '3', 'done'],
+        checks: [
+            {
+                pattern: String.raw`async\s+def\s+on_start\s*\(\s*self\s*\)`,
+                message: 'Create the counter in an on_start() method of the behaviour.',
+            },
+        ],
+        hint: 'on_start() is written just like run(): "async def on_start(self):" inside the behaviour class, at the same indentation as run().',
+    },
+    {
+        type: 'choice',
+        id: 'join',
+        prompt: 'In <code>main()</code>, what does <code>await agent.countdown.join()</code> do?',
+        options: [
+            'It adds the behaviour to the agent a second time.',
+            'It pauses <code>main()</code> until that behaviour has finished.',
+            'It kills the behaviour and waits for the agent to stop.',
+            'It merges the behaviour with the agent\'s other behaviours.',
+        ],
+        answer: 1,
+        explain: '<code>join()</code> only waits. It returns once the behaviour has finished — including its <code>on_end()</code> — which makes it the natural way for <code>main()</code> to wait for a piece of work.',
+        hint: 'In the example, "exit code" is printed only after "on_end". What kept main() from printing it earlier?',
+    },
+    {
+        type: 'code',
+        id: 'exit-code',
+        prompt: 'This behaviour works out a total, but <code>main()</code> prints <code>result: 0</code>. Hand the total back through the behaviour\'s <strong>exit code</strong>.',
+        filename: 'math_agent.py',
+        command: 'uv run math_agent.py',
+        starter: adderHead + '            # Hand `total` back through the exit code\n' + adderTail,
+        solution: adderHead + '            self.exit_code = total\n' + adderTail,
+        expected: ['result: 42'],
+        checks: [
+            {
+                pattern: String.raw`print\(\s*["']result:["']\s*,\s*agent\.adder\.exit_code\s*\)`,
+                message: 'Keep the print in main() as it was: the value has to travel through exit_code.',
+            },
+            {
+                pattern: String.raw`total\s*=\s*40\s*\+\s*2`,
+                message: 'Leave the sum as it was.',
+            },
+        ],
+        hint: 'Inside run(), assign the value to self.exit_code. (In a cyclic behaviour you would pass it to kill(exit_code=...) instead.)',
+    },
+];
+---
+
+<LearnLayout
+    slug={slug}
+    description="The lifecycle of a SPADE behaviour: on_start and on_end hooks, kill, exit codes and join. Learn how to prepare, finish and wait for behaviours, with runnable Python challenges."
+>
+    <StepPlayer captions={captions}>
+        <svg class="ln-scene" viewBox="0 0 640 250" role="img" aria-label="Animation: the three stages of a behaviour — on_start, run repeating, and on_end — with kill ending the repetition.">
+            <line class="ln-sc-link" x1="190" y1="148" x2="250" y2="148" />
+            <line class="ln-sc-link" x1="390" y1="148" x2="450" y2="148" />
+            <path class="ln-sc-link" d="M292 128 C 292 82, 348 82, 348 128" />
+
+            {stages.map((s) => (
+                <g>
+                    <rect class="ln-sc-box" x={s.x - 70} y="130" width="140" height="36" rx="18" />
+                    <text class="ln-sc-label" x={s.x} y="153">{s.label}</text>
+                    <g class={`ln-sv ${s.steps}`}>
+                        <rect class="ln-sc-box ln-sc-box-on" x={s.x - 70} y="130" width="140" height="36" rx="18" />
+                        <text class="ln-sc-on-text" x={s.x} y="153">{s.label}</text>
+                    </g>
+                </g>
+            ))}
+
+            <g class="ln-sv ln-s3">
+                <rect class="l6-kill" x="285" y="40" width="70" height="28" rx="14" />
+                <text class="ln-sc-on-text" x="320" y="59">kill()</text>
+            </g>
+
+            <text class="ln-sc-note ln-sv ln-s1" x="120" y="200">once, before the first run()</text>
+            <text class="ln-sc-note ln-sv ln-s2" x="320" y="200">as many times as the behaviour needs</text>
+            <text class="ln-sc-note ln-sv ln-s3" x="320" y="200">this run() finishes; no new one starts</text>
+            <text class="ln-sc-note ln-sv ln-s4" x="500" y="200">once, at the end — then join() returns</text>
+        </svg>
+    </StepPlayer>
+
+    <div class="ln-prose">
+        <p>
+            So far a behaviour has been a single method, <code>run()</code>. Real behaviours usually need a
+            little more: somewhere to get ready, somewhere to clean up, and a way for the rest of the program
+            to know they are finished. SPADE gives every behaviour — of any kind — the same
+            <mark>lifecycle</mark> for that.
+        </p>
+
+        <h2>Two hooks around run()</h2>
+        <ul>
+            <li>
+                <strong><code>on_start()</code></strong> runs once, before the first <code>run()</code>. Use it
+                to create the behaviour's own state, such as a counter.
+            </li>
+            <li>
+                <strong><code>on_end()</code></strong> runs once, after the last <code>run()</code>, whether the
+                behaviour finished by itself or was killed. Use it to release things, report a result, or stop
+                the agent.
+            </li>
+        </ul>
+        <p>Both are optional, and both are coroutines, exactly like <code>run()</code>:</p>
+    </div>
+
+    <LiveCodeRunner
+        filename="rocket_agent.py"
+        code={exampleCode}
+        runCommand="uv run rocket_agent.py"
+        agents={[{ id: 'rocket', label: 'rocket@localhost', icon: 'rocket-takeoff', color: '#06b6d4' }]}
+        trace={exampleTrace}
+    />
+
+    <div class="ln-prose">
+        <h2>State that belongs to the behaviour</h2>
+        <p>
+            In earlier lessons the counter lived on the agent, as <code>self.agent.counter</code>. Here
+            <code>self.remaining</code> lives on the behaviour itself. The rule of thumb: if only this
+            behaviour cares about a value, keep it on the behaviour and create it in <code>on_start()</code>;
+            if several behaviours share it, keep it on the agent.
+        </p>
+
+        <h2>Waiting for a behaviour: join()</h2>
+        <p>
+            To wait for a behaviour you need to hold on to it. That is why <code>setup()</code> stores it in
+            <code>self.countdown</code> before adding it, instead of creating it inline. Then
+            <code>main()</code> — or another behaviour — can <code>await agent.countdown.join()</code>, which
+            returns when the behaviour has completely finished.
+        </p>
+
+        <h2>Saying how it went: exit_code</h2>
+        <p>
+            Every behaviour has an <mark>exit code</mark>: a value it leaves behind for whoever is interested.
+            It is 0 unless you set it, and you can set it in two ways:
+        </p>
+        <ul>
+            <li><code>self.kill(exit_code=value)</code>, when killing the behaviour;</li>
+            <li><code>self.exit_code = value</code>, at any point in <code>run()</code>.</li>
+        </ul>
+        <p>It can be any Python value, not only a number — in the example it is the string <code>"liftoff"</code>.</p>
+
+        <div class="ln-callout" style="--c: #f59e0b">
+            <i class="bi bi-exclamation-triangle"></i>
+            <p>
+                <strong>Watch out</strong>
+                Read <code>exit_code</code> only after the behaviour has finished — after a
+                <code>join()</code>, for instance. Asking a behaviour that is still running raises an
+                exception, because there is no answer yet.
+            </p>
+        </div>
+
+        <h2>In short</h2>
+        <div class="ln-table-wrap">
+            <table class="ln-table">
+                <thead>
+                    <tr><th></th><th>Runs</th><th>Typical use</th></tr>
+                </thead>
+                <tbody>
+                    <tr><th>on_start()</th><td>once, first</td><td>create the behaviour's state</td></tr>
+                    <tr><th>run()</th><td>once or many times</td><td>the work itself</td></tr>
+                    <tr><th>on_end()</th><td>once, last</td><td>clean up, report, stop the agent</td></tr>
+                    <tr><th>kill()</th><td>when you call it</td><td>ask the behaviour to finish; a wait in <code>receive()</code> ends at once</td></tr>
+                    <tr><th>join()</th><td>when you await it</td><td>wait until the behaviour has finished</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <Challenges slug={slug} items={challenges} />
+</LearnLayout>
+
+<style is:global>
+    .l6-kill {
+        fill: #ef4444;
+    }
+</style>

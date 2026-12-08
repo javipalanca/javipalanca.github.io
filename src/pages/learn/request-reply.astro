@@ -1,0 +1,394 @@
+---
+import LearnLayout from '../../layouts/LearnLayout.astro';
+import StepPlayer from '../../components/learn/StepPlayer.astro';
+import Challenges from '../../components/learn/Challenges.astro';
+import type { Challenge } from '../../components/learn/Challenges.astro';
+import LiveCodeRunner from '../../components/LiveCodeRunner.astro';
+import type { TraceStep } from '../../components/LiveCodeRunner.astro';
+
+const slug = 'request-reply';
+const out = (text: string): TraceStep => ({ kind: 'print', text });
+
+const captions = [
+    'The customer sends a <code>request</code> and gives the conversation a name: a <strong>thread</strong>.',
+    'The shop builds its answer with <code>msg.make_reply()</code>: a new message back to the sender, in the same thread.',
+    'It sets the performative and the body of the answer — here an <code>inform</code> — and sends it.',
+    'Meanwhile the customer waits with <code>receive(timeout=5)</code>. If no answer comes, it gets <code>None</code> and moves on.',
+];
+
+const exampleCode = `import spade
+from spade.agent import Agent
+from spade.behaviour import CyclicBehaviour, OneShotBehaviour
+from spade.message import Message
+from spade.template import Template
+
+PRICES = {"apple": 3, "pear": 2}
+
+
+class ShopAgent(Agent):
+    class Serve(CyclicBehaviour):
+        async def run(self):
+            msg = await self.receive(timeout=10)
+            if msg:
+                reply = msg.make_reply()
+                reply.set_metadata("performative", "inform")
+                reply.body = f"{msg.body} costs {PRICES[msg.body]}"
+                await self.send(reply)
+
+    async def setup(self):
+        requests = Template()
+        requests.set_metadata("performative", "request")
+        self.add_behaviour(self.Serve(), requests)
+
+
+class CustomerAgent(Agent):
+    class Ask(OneShotBehaviour):
+        async def run(self):
+            msg = Message(to="shop@localhost")
+            msg.set_metadata("performative", "request")
+            msg.thread = "price-1"
+            msg.body = "apple"
+            await self.send(msg)
+
+            reply = await self.receive(timeout=5)
+            if reply:
+                print("the shop says:", reply.body)
+            else:
+                print("the shop did not answer")
+            await self.agent.stop()
+
+    async def setup(self):
+        answers = Template()
+        answers.thread = "price-1"
+        self.add_behaviour(self.Ask(), answers)
+
+
+async def main():
+    shop = ShopAgent("shop@localhost", "secret")
+    customer = CustomerAgent("customer@localhost", "secret")
+    await shop.start()
+    await customer.start()
+    await spade.wait_until_finished(customer)
+    await shop.stop()
+
+
+if __name__ == "__main__":
+    spade.run(main(), embedded_xmpp_server=True)`;
+
+const exampleTrace: TraceStep[] = [
+    { kind: 'cmd', text: 'uv run prices.py' },
+    { kind: 'msg', dir: 'out', text: 'request · apple' },
+    { kind: 'sys', text: 'shop: make_reply()' },
+    { kind: 'msg', dir: 'in', text: 'inform · apple costs 3' },
+    out('the shop says: apple costs 3'),
+];
+
+const pongHead = `import spade
+from spade.agent import Agent
+from spade.behaviour import CyclicBehaviour, OneShotBehaviour
+from spade.message import Message
+
+
+class ServerAgent(Agent):
+    class Serve(CyclicBehaviour):
+        async def run(self):
+            msg = await self.receive(timeout=5)
+            if msg:
+                print("server got:", msg.body)
+`;
+const pongTail = `
+    async def setup(self):
+        self.add_behaviour(self.Serve())
+
+
+class ClientAgent(Agent):
+    class Ask(OneShotBehaviour):
+        async def run(self):
+            msg = Message(to="server@localhost")
+            msg.body = "ping"
+            await self.send(msg)
+
+            reply = await self.receive(timeout=1)
+            if reply:
+                print("reply:", reply.body)
+            else:
+                print("no answer")
+            await self.agent.stop()
+
+    async def setup(self):
+        self.add_behaviour(self.Ask())
+
+
+async def main():
+    server = ServerAgent("server@localhost", "secret")
+    client = ClientAgent("client@localhost", "secret")
+    await server.start()
+    await client.start()
+    await spade.wait_until_finished(client)
+    await server.stop()
+
+
+if __name__ == "__main__":
+    spade.run(main(), embedded_xmpp_server=True)
+`;
+
+const refuseHead = `import spade
+from spade.agent import Agent
+from spade.behaviour import CyclicBehaviour, OneShotBehaviour
+from spade.message import Message
+
+PRICES = {"apple": 3, "pear": 2}
+
+
+class ShopAgent(Agent):
+    class Serve(CyclicBehaviour):
+        async def run(self):
+            msg = await self.receive(timeout=5)
+            if msg:
+                reply = msg.make_reply()
+`;
+const refuseTail = `                await self.send(reply)
+
+    async def setup(self):
+        self.add_behaviour(self.Serve())
+
+
+class CustomerAgent(Agent):
+    class Ask(OneShotBehaviour):
+        async def run(self):
+            for item in ["apple", "mango"]:
+                msg = Message(to="shop@localhost")
+                msg.set_metadata("performative", "request")
+                msg.body = item
+                await self.send(msg)
+
+                reply = await self.receive(timeout=1)
+                if reply:
+                    print(reply.get_metadata("performative") + ":", reply.body)
+                else:
+                    print("no answer")
+            await self.agent.stop()
+
+    async def setup(self):
+        self.add_behaviour(self.Ask())
+
+
+async def main():
+    shop = ShopAgent("shop@localhost", "secret")
+    customer = CustomerAgent("customer@localhost", "secret")
+    await shop.start()
+    await customer.start()
+    await spade.wait_until_finished(customer)
+    await shop.stop()
+
+
+if __name__ == "__main__":
+    spade.run(main(), embedded_xmpp_server=True)
+`;
+
+const informLines =
+    '                reply.set_metadata("performative", "inform")\n' +
+    '                reply.body = f"{msg.body} costs {PRICES[msg.body]}"\n';
+
+const challenges: Challenge[] = [
+    {
+        type: 'code',
+        id: 'reply',
+        prompt: 'The client sends <code>ping</code> and waits, but the server only prints what it got, so the client reports <code>no answer</code>. Make the server <strong>reply</strong> with the body <code>pong</code>.',
+        filename: 'ping_pong.py',
+        command: 'uv run ping_pong.py',
+        starter: pongHead + '                # Answer "pong" to whoever sent this message\n' + pongTail,
+        solution:
+            pongHead +
+            '                reply = msg.make_reply()\n                reply.body = "pong"\n                await self.send(reply)\n' +
+            pongTail,
+        expected: ['server got: ping', 'reply: pong'],
+        hint: 'Three steps: build the reply with msg.make_reply(), set its body, and send it with await self.send(reply).',
+    },
+    {
+        type: 'choice',
+        id: 'copied',
+        prompt: 'A shop receives a message with the performative <code>request</code> and the body <code>"apple"</code>. It runs <code>reply = msg.make_reply()</code> and sends <code>reply</code> without changing anything. What does the customer get?',
+        options: [
+            'An empty message with no performative.',
+            'A <code>request</code> with the body <code>"apple"</code> — its own message, turned around.',
+            'An <code>inform</code> with the body <code>"apple"</code>.',
+            'Nothing: a reply without a body cannot be sent.',
+        ],
+        answer: 1,
+        explain: '<code>make_reply()</code> swaps sender and receiver and copies everything else: the thread, the metadata and the body. That is right for the thread, but the performative and the body are still those of the question, so a reply should always set both.',
+        hint: 'In the example, which two fields does the shop set on the reply before sending it? Why would it need to?',
+    },
+    {
+        type: 'code',
+        id: 'refuse',
+        prompt: 'This shop crashes when it is asked for something it does not sell, and the customer is left without an answer. When the item is not in <code>PRICES</code>, reply with the performative <code>refuse</code> and the body <code>no mango</code> (use the item that was asked for).',
+        filename: 'shop.py',
+        command: 'uv run shop.py',
+        starter: refuseHead + informLines + refuseTail,
+        solution:
+            refuseHead +
+            '                if msg.body in PRICES:\n' +
+            '                    reply.set_metadata("performative", "inform")\n' +
+            '                    reply.body = f"{msg.body} costs {PRICES[msg.body]}"\n' +
+            '                else:\n' +
+            '                    reply.set_metadata("performative", "refuse")\n' +
+            '                    reply.body = f"no {msg.body}"\n' +
+            refuseTail,
+        expected: ['inform: apple costs 3', 'refuse: no mango'],
+        hint: 'Check "if msg.body in PRICES:" first. Keep the two inform lines inside that branch, and in the else branch set the performative to "refuse" and the body to f"no {msg.body}".',
+    },
+];
+---
+
+<LearnLayout
+    slug={slug}
+    description="The request–reply pattern in SPADE: make_reply, threads to match answers with questions, timeouts, and answering with inform or refuse. With runnable Python challenges."
+>
+    <StepPlayer captions={captions}>
+        <svg class="ln-scene" viewBox="0 0 640 250" role="img" aria-label="Animation: a customer sends a request to a shop, the shop builds a reply in the same thread and sends it back, and the customer receives it.">
+            <line class="ln-sc-link" x1="124" y1="125" x2="516" y2="125" />
+
+            <g class="ln-sc-agent" transform="translate(90 125)">
+                <circle r="30" /><text class="ln-sc-glyph" y="11">♠</text><text class="ln-sc-label" y="52">customer</text>
+            </g>
+            <g class="ln-sc-agent" transform="translate(550 125)" style="--c:#10b981">
+                <circle r="30" /><text class="ln-sc-glyph" y="11">♠</text><text class="ln-sc-label" y="52">shop</text>
+            </g>
+
+            <g class="ln-sv ln-s1">
+                <circle class="ln-sc-packet l11-go" cx="130" cy="125" r="7" />
+                <text class="ln-sc-label" x="320" y="88">request</text>
+                <text class="ln-sc-note" x="320" y="108">thread = "price-1"</text>
+            </g>
+
+            <g class="ln-sv ln-s2">
+                <rect class="ln-sc-box ln-sc-box-on" x="330" y="26" width="250" height="34" rx="17" />
+                <text class="ln-sc-on-text" x="455" y="48">reply = msg.make_reply()</text>
+                <text class="ln-sc-note" x="320" y="212">sender and receiver swapped · same thread</text>
+            </g>
+
+            <g class="ln-sv ln-s3">
+                <circle class="ln-sc-packet l11-back" cx="510" cy="125" r="7" />
+                <text class="ln-sc-label" x="320" y="88">inform</text>
+                <text class="ln-sc-note" x="320" y="108">thread = "price-1"</text>
+            </g>
+
+            <g class="ln-sv ln-s4">
+                <rect class="ln-sc-box ln-sc-box-on" x="24" y="26" width="200" height="34" rx="17" />
+                <text class="ln-sc-on-text" x="124" y="48">receive(timeout=5)</text>
+                <text class="ln-sc-note" x="320" y="212">the answer — or None if nobody replies</text>
+            </g>
+        </svg>
+    </StepPlayer>
+
+    <div class="ln-prose">
+        <p>
+            Most conversations between agents have the same shape: one agent asks, the other answers. With
+            messages, templates and performatives you already have all the pieces. This lesson puts them
+            together into the <mark>request–reply</mark> pattern, which the rest of the course builds on.
+        </p>
+
+        <h2>Answering: make_reply()</h2>
+        <p>
+            To answer a message you need to send a new one back to its sender. <code>msg.make_reply()</code>
+            builds it for you: a message with sender and receiver swapped, so the agent that answers never
+            has to know in advance who might ask.
+        </p>
+        <p>
+            Everything else is <strong>copied from the original</strong> — the thread, the metadata and even
+            the body. So a reply always sets two things before it is sent: its own performative and its own
+            body.
+        </p>
+
+        <h2>Keeping conversations apart: threads</h2>
+        <p>
+            An agent can be in several conversations at once. The <mark>thread</mark> is a name for one of
+            them: the customer picks it when asking, <code>make_reply()</code> carries it into the answer,
+            and a template on that thread makes sure the customer's behaviour receives the answer to
+            <em>this</em> question and nothing else.
+        </p>
+    </div>
+
+    <LiveCodeRunner
+        filename="prices.py"
+        code={exampleCode}
+        runCommand="uv run prices.py"
+        agents={[
+            { id: 'customer', label: 'customer@localhost', icon: 'person', color: '#2f6bff' },
+            { id: 'shop', label: 'shop@localhost', icon: 'shop', color: '#10b981' },
+        ]}
+        trace={exampleTrace}
+    />
+
+    <div class="ln-prose">
+        <p>
+            Notice that <code>Ask</code> sends and receives in the same <code>run()</code>. A behaviour is a
+            coroutine, so it can simply wait for the answer in the middle of its work while the rest of the
+            agent carries on.
+        </p>
+
+        <h2>The answer may not come</h2>
+        <p>
+            A request is not a function call. The other agent may be busy, stopped, or unwilling. The
+            <code>timeout</code> on <code>receive()</code> is what keeps the customer from waiting for ever,
+            and the <code>else</code> branch is where it decides what to do instead: try again, ask someone
+            else, or give up.
+        </p>
+
+        <h2>More than one possible answer</h2>
+        <p>
+            The performative of the reply tells the asker how it went, before it even reads the body:
+        </p>
+        <div class="ln-table-wrap">
+            <table class="ln-table">
+                <thead>
+                    <tr><th>Reply</th><th>Meaning</th><th>The asker usually…</th></tr>
+                </thead>
+                <tbody>
+                    <tr><th>inform</th><td>here is the result</td><td>uses it</td></tr>
+                    <tr><th>refuse</th><td>I will not do it</td><td>asks someone else</td></tr>
+                    <tr><th>failure</th><td>I tried, and it went wrong</td><td>retries or reports it</td></tr>
+                    <tr><th>nothing</th><td>the timeout ran out</td><td>retries or gives up</td></tr>
+                </tbody>
+            </table>
+        </div>
+
+        <div class="ln-callout" style="--c: #f59e0b">
+            <i class="bi bi-exclamation-triangle"></i>
+            <p>
+                <strong>Watch out</strong>
+                An agent that cannot help should say so. In the example, asking for something that is not
+                in <code>PRICES</code> raises an error inside <code>Serve</code>, and the customer learns
+                nothing until its timeout runs out. A <code>refuse</code> costs one message and saves the
+                wait — you will add it in the last challenge.
+            </p>
+        </div>
+    </div>
+
+    <Challenges slug={slug} items={challenges} />
+</LearnLayout>
+
+<style is:global>
+    .l11-go {
+        animation: l11Go 1.8s ease-in-out infinite;
+    }
+
+    .l11-back {
+        animation: l11Back 1.8s ease-in-out infinite;
+    }
+
+    @keyframes l11Go {
+        0% { transform: translateX(0); opacity: 0; }
+        10% { opacity: 1; }
+        85% { transform: translateX(380px); opacity: 1; }
+        100% { transform: translateX(380px); opacity: 0; }
+    }
+
+    @keyframes l11Back {
+        0% { transform: translateX(0); opacity: 0; }
+        10% { opacity: 1; }
+        85% { transform: translateX(-380px); opacity: 1; }
+        100% { transform: translateX(-380px); opacity: 0; }
+    }
+</style>

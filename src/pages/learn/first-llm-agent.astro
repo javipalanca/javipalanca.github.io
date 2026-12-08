@@ -1,0 +1,341 @@
+---
+import LearnLayout from '../../layouts/LearnLayout.astro';
+import StepPlayer from '../../components/learn/StepPlayer.astro';
+import SimulatedModelNote from '../../components/learn/SimulatedModelNote.astro';
+import Challenges from '../../components/learn/Challenges.astro';
+import type { Challenge } from '../../components/learn/Challenges.astro';
+import LiveCodeRunner from '../../components/LiveCodeRunner.astro';
+import type { TraceStep } from '../../components/LiveCodeRunner.astro';
+
+const slug = 'first-llm-agent';
+const out = (text: string): TraceStep => ({ kind: 'print', text });
+
+const captions = [
+    'Until now you wrote every decision an agent makes. An <strong>LLM agent</strong> hands the decision to a language model.',
+    'An <code>LLMProvider</code> is the connection to a model. The <code>system_prompt</code> tells that model who it is and how to behave.',
+    'It is still a SPADE agent. Other agents talk to it with ordinary messages, labelled <code>message_type = "llm"</code> — and a <code>ChatAgent</code> does that for a person.',
+    'For each message, the agent asks the model and sends its answer back to the sender. There is no behaviour to write.',
+];
+
+const providers = `# A model running on your own machine, with Ollama
+provider = LLMProvider(model="ollama/llama3.1:8b")
+
+# A hosted model, with an API key
+provider = LLMProvider(model="gpt-5-nano", api_key="your-api-key")`;
+
+const userAgent = (question: string, timeout: number) => `class UserAgent(Agent):
+    class Ask(OneShotBehaviour):
+        async def run(self):
+            msg = Message(to="assistant@localhost")
+            msg.set_metadata("message_type", "llm")
+            msg.body = "${question}"
+            await self.send(msg)
+
+            reply = await self.receive(timeout=${timeout})
+            if reply:
+                print("assistant:", reply.body)
+            else:
+                print("no answer")
+            await self.agent.stop()
+
+    async def setup(self):
+        self.add_behaviour(self.Ask())
+`;
+
+const imports = `import spade
+from spade.agent import Agent
+from spade.behaviour import OneShotBehaviour
+from spade.message import Message
+from spade_llm import LLMAgent, LLMProvider
+
+
+`;
+
+const mainFor = (assistantArgs: string) => `
+
+async def main():
+    provider = LLMProvider(model="ollama/llama3.1:8b")
+    assistant = LLMAgent(
+        jid="assistant@localhost",
+        password="secret",
+        provider=provider,
+${assistantArgs}    )
+    user = UserAgent("user@localhost", "secret")
+
+    await assistant.start()
+    await user.start()
+    await spade.wait_until_finished(user)
+    await assistant.stop()
+
+
+if __name__ == "__main__":
+    spade.run(main(), embedded_xmpp_server=True)
+`;
+
+const chatProgram = (assistantArgs: string, question: string) => `import spade
+from spade_llm import ChatAgent, LLMAgent, LLMProvider
+
+
+def show(text, sender):
+    print("assistant:", text)
+
+
+async def main():
+    provider = LLMProvider(model="ollama/llama3.1:8b")
+    assistant = LLMAgent(
+        jid="assistant@localhost",
+        password="secret",
+        provider=provider,
+${assistantArgs}    )
+    user = ChatAgent(
+        "user@localhost",
+        "secret",
+        target_agent_jid="assistant@localhost",
+        display_callback=show,
+    )
+
+    await assistant.start()
+    await user.start()
+
+    await user.ask("${question}")
+
+    await user.stop()
+    await assistant.stop()
+
+
+if __name__ == "__main__":
+    spade.run(main(), embedded_xmpp_server=True)
+`;
+
+const exampleCode = chatProgram(
+    '        system_prompt="You are Ada, a librarian who loves maps.",\n',
+    'Who are you?',
+).trimEnd();
+
+const underTheHood = `msg = Message(to="assistant@localhost")
+msg.set_metadata("message_type", "llm")   # "this one is for the model"
+msg.body = "Who are you?"
+await self.send(msg)`;
+
+const exampleTrace: TraceStep[] = [
+    { kind: 'cmd', text: 'uv run assistant.py' },
+    { kind: 'msg', dir: 'out', text: 'user.ask("Who are you?")' },
+    { kind: 'sys', text: 'assistant: system prompt + message → model' },
+    { kind: 'msg', dir: 'in', text: 'I am Ada, a librarian who loves maps.' },
+    out('assistant: I am Ada, a librarian who loves maps.'),
+];
+
+const labelProgram = (labelLine: string) =>
+    imports +
+    userAgent('Who are you?', 3).replace('            msg.set_metadata("message_type", "llm")\n', labelLine) +
+    mainFor('        system_prompt="You are Max, a helpful robot.",\n');
+
+const promptProgram = (promptLine: string) => chatProgram(promptLine, 'Who are you?');
+
+const challenges: Challenge[] = [
+    {
+        type: 'code',
+        id: 'label',
+        prompt: 'Here the user is a plain SPADE agent, not a <code>ChatAgent</code>, so it builds its message by hand. It asks, waits three seconds and gets <code>no answer</code>: the assistant only listens to messages <strong>labelled for the model</strong>. Add the label.',
+        filename: 'assistant.py',
+        command: 'uv run assistant.py',
+        starter: labelProgram('            # This message is missing the label an LLMAgent listens for\n'),
+        solution: labelProgram('            msg.set_metadata("message_type", "llm")\n'),
+        expected: ['assistant: I am Max, a helpful robot.'],
+        hint: 'An LLMAgent only receives messages whose metadata says message_type = "llm". Set it with msg.set_metadata(key, value).',
+    },
+    {
+        type: 'choice',
+        id: 'no-behaviour',
+        prompt: 'The example creates an <code>LLMAgent</code> and never adds a behaviour to it. How does it manage to answer?',
+        options: [
+            'The model connects to the XMPP server and answers by itself.',
+            '<code>LLMAgent</code> comes with a behaviour that receives each message, asks the model and sends the reply.',
+            '<code>spade.run()</code> answers on behalf of agents that have no behaviours.',
+            'It does not answer: the reply comes from the user agent.',
+        ],
+        answer: 1,
+        explain: 'An <code>LLMAgent</code> is a normal agent with one behaviour already in place — an <code>LLMBehaviour</code>, added with a template on <code>message_type = "llm"</code>. That behaviour is the loop you would otherwise write: receive, ask the model, reply.',
+        hint: 'Everything an agent does lives in a behaviour. If you did not write one, who did?',
+    },
+    {
+        type: 'code',
+        id: 'prompt',
+        prompt: 'This assistant has no personality: asked who it is, it gives a generic answer. Give it the system prompt <code>You are Marvin, a tired robot.</code>',
+        filename: 'marvin.py',
+        command: 'uv run marvin.py',
+        starter: promptProgram('        # Tell the model who it is\n'),
+        solution: promptProgram('        system_prompt="You are Marvin, a tired robot.",\n'),
+        expected: ['assistant: I am Marvin, a tired robot.'],
+        checks: [
+            {
+                pattern: String.raw`system_prompt\s*=`,
+                message: 'Pass the text to LLMAgent as system_prompt=...',
+            },
+        ],
+        hint: 'LLMAgent takes a system_prompt argument: a string with the instructions for the model. Mind the comma at the end of the line.',
+    },
+];
+---
+
+<LearnLayout
+    slug={slug}
+    description="Build your first LLM agent with SPADE-LLM: LLMProvider, LLMAgent, the system prompt and ChatAgent, and how other agents talk to it with messages. With runnable Python challenges."
+>
+    <StepPlayer captions={captions}>
+        <svg class="ln-scene" viewBox="0 0 640 250" role="img" aria-label="Animation: an agent whose decisions come from a language model; the provider and system prompt; a labelled message arriving; and the answer going back.">
+            <line class="ln-sc-link" x1="124" y1="150" x2="366" y2="150" />
+
+            <g class="ln-sc-agent" transform="translate(90 150)">
+                <circle r="30" /><text class="ln-sc-glyph" y="11">♠</text><text class="ln-sc-label" y="52">user</text>
+            </g>
+            <g class="ln-sc-agent" transform="translate(400 150)" style="--c:#8b5cf6">
+                <circle r="30" /><text class="ln-sc-glyph" y="11">♠</text><text class="ln-sc-label" y="52">assistant</text>
+            </g>
+
+            <path class="ln-sc-link" d="M424 126 L500 78" />
+            <rect class="ln-sc-box" x="470" y="34" width="130" height="44" rx="12" />
+            <text class="ln-sc-label" x="535" y="61">model</text>
+            <g class="ln-sv ln-s2 ln-s4">
+                <rect class="ln-sc-box l12-model" x="470" y="34" width="130" height="44" rx="12" />
+                <text class="ln-sc-on-text" x="535" y="61">model</text>
+            </g>
+
+            <text class="ln-sc-note ln-sv ln-s1" x="320" y="222">its replies are not in your code: the model writes them</text>
+
+            <g class="ln-sv ln-s2">
+                <rect class="ln-sc-box" x="150" y="26" width="290" height="60" rx="12" />
+                <text class="ln-sc-label" x="295" y="50">system_prompt</text>
+                <text class="ln-sc-note" x="295" y="70">"You are Ada, a librarian…"</text>
+                <text class="ln-sc-note" x="320" y="222">LLMProvider(model=…) connects the agent to the model</text>
+            </g>
+
+            <g class="ln-sv ln-s3">
+                <circle class="ln-sc-packet l12-go" cx="130" cy="150" r="7" />
+                <text class="ln-sc-note" x="245" y="132">message_type = "llm"</text>
+                <text class="ln-sc-note" x="320" y="222">"Who are you?"</text>
+            </g>
+
+            <g class="ln-sv ln-s4">
+                <circle class="ln-sc-packet l12-back" cx="360" cy="150" r="7" />
+                <text class="ln-sc-note" x="320" y="222">"I am Ada, a librarian who loves maps."</text>
+            </g>
+        </svg>
+    </StepPlayer>
+
+    <div class="ln-prose">
+        <p>
+            Every agent you have built so far follows rules that you wrote: <em>if the message says this, do
+            that</em>. That works while you can list the cases. When the input is open-ended — a question in
+            plain language, a request nobody anticipated — you want an agent that can <em>work out</em> what
+            to do. That is what a <mark>language model</mark> gives an agent, and the
+            <strong>SPADE-LLM</strong> plugin is how you plug one in.
+        </p>
+
+        <SimulatedModelNote
+            rules={[
+                'Asked <em>"Who are you?"</em>, it answers from a system prompt that starts with <em>"You are …"</em>.',
+            ]}
+        />
+
+        <h2>Three new pieces</h2>
+        <ul>
+            <li>
+                <strong><code>LLMProvider</code></strong> is the connection to a model. You name the model,
+                and add an API key if the service needs one.
+            </li>
+            <li>
+                <strong><code>LLMAgent</code></strong> is an agent that answers its messages by asking that
+                model. It takes a JID and a password like any agent, plus the provider and a
+                <mark>system prompt</mark>: the standing instructions that the model reads before every
+                message.
+            </li>
+            <li>
+                <strong><code>ChatAgent</code></strong> is a ready-made agent for the person on the other
+                side. <code>await user.ask(text)</code> sends the text to its target agent and waits for the
+                answer, and <code>display_callback</code> says how each answer is shown.
+            </li>
+        </ul>
+        <pre class="ln-code">{providers}</pre>
+    </div>
+
+    <LiveCodeRunner
+        filename="assistant.py"
+        code={exampleCode}
+        runCommand="uv run assistant.py"
+        agents={[
+            { id: 'user', label: 'user@localhost', icon: 'person', color: '#2f6bff' },
+            { id: 'assistant', label: 'assistant@localhost', icon: 'stars', color: '#8b5cf6' },
+        ]}
+        trace={exampleTrace}
+    />
+
+    <div class="ln-prose">
+        <h2>Under the hood: a label</h2>
+        <p>
+            A <code>ChatAgent</code> is a convenience, not a requirement. What it sends are ordinary SPADE
+            messages, and any agent in your system — a sensor, a shop, another LLM agent — can talk to an
+            <code>LLMAgent</code> in the same way. The one requirement is the label
+            <code>message_type = "llm"</code> in the metadata: an <code>LLMAgent</code> uses a template on
+            it, so that only messages meant for the model reach the model. The reply carries the same
+            label, in the same thread.
+        </p>
+        <pre class="ln-code">{underTheHood}</pre>
+
+        <h2>What the model sees</h2>
+        <p>
+            For each message, the agent builds a <mark>prompt</mark>: the system prompt first, then the body
+            of the message. The model reads it and writes a reply, and the agent sends that reply to
+            whoever asked. The model never touches XMPP, and your code never parses the question.
+        </p>
+
+        <div class="ln-callout">
+            <i class="bi bi-lightbulb"></i>
+            <p>
+                <strong>Key idea</strong>
+                An LLM agent is an ordinary SPADE agent whose behaviour is "ask a model". Everything from
+                the previous sections still applies to it: it has a JID, it receives and sends messages,
+                and it can live in the same system as agents with no model at all.
+            </p>
+        </div>
+
+        <h2>Answers take time</h2>
+        <p>
+            A real model needs anything from a fraction of a second to many seconds to answer.
+            <code>ask()</code> waits up to two minutes by default — <code>ask(text, timeout=30)</code>
+            changes it — and returns <code>None</code> if no answer arrives. Because the wait is an
+            <code>await</code>, the rest of the system keeps running in the meantime.
+        </p>
+    </div>
+
+    <Challenges slug={slug} items={challenges} />
+</LearnLayout>
+
+<style is:global>
+    .l12-model {
+        fill: #8b5cf6;
+        stroke: #8b5cf6;
+    }
+
+    .l12-go {
+        animation: l12Go 1.8s ease-in-out infinite;
+    }
+
+    .l12-back {
+        animation: l12Back 1.8s ease-in-out infinite;
+    }
+
+    @keyframes l12Go {
+        0% { transform: translateX(0); opacity: 0; }
+        10% { opacity: 1; }
+        85% { transform: translateX(230px); opacity: 1; }
+        100% { transform: translateX(230px); opacity: 0; }
+    }
+
+    @keyframes l12Back {
+        0% { transform: translateX(0); opacity: 0; }
+        10% { opacity: 1; }
+        85% { transform: translateX(-230px); opacity: 1; }
+        100% { transform: translateX(-230px); opacity: 0; }
+    }
+</style>

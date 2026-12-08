@@ -1,0 +1,384 @@
+---
+import LearnLayout from '../../layouts/LearnLayout.astro';
+import StepPlayer from '../../components/learn/StepPlayer.astro';
+import SimulatedModelNote from '../../components/learn/SimulatedModelNote.astro';
+import Challenges from '../../components/learn/Challenges.astro';
+import type { Challenge } from '../../components/learn/Challenges.astro';
+import LiveCodeRunner from '../../components/LiveCodeRunner.astro';
+import type { TraceStep } from '../../components/LiveCodeRunner.astro';
+
+const slug = 'human-in-the-loop';
+const out = (text: string): TraceStep => ({ kind: 'print', text });
+
+const captions = [
+    'Some decisions should not be left to a model: a refund, a deletion, anything expensive or hard to undo.',
+    'Mark the tool with <code>requires_approval=True</code>. Now the model can ask for it, but the tool does not run on the model\'s word alone.',
+    'Before each call the agent sends a person the question, as an ordinary message, and that conversation <strong>pauses</strong> until the answer comes.',
+    'A "yes" runs the tool. Anything else does not — and the model is told that a person said no.',
+];
+
+const show = `def show(text, sender):
+    print("assistant:", text)
+`;
+
+const refundTool = (decorator: string) => `${decorator}
+def refund(order: str) -> str:
+    \"\"\"Refund an order to the customer.\"\"\"
+    return f"Refunded order {order}."
+`;
+
+const shop = (decorator: string, texts: string[]) => `import spade
+from spade_llm import ChatAgent, LLMAgent, LLMProvider, tool
+
+
+${refundTool(decorator)}
+
+${show}
+
+async def main():
+    assistant = LLMAgent(
+        jid="assistant@localhost",
+        password="secret",
+        provider=LLMProvider(model="ollama/llama3.1:8b"),
+        system_prompt="You handle refunds for a shop.",
+        tools=[refund],
+    )
+    user = ChatAgent("user@localhost", "secret", target_agent_jid="assistant@localhost", display_callback=show)
+
+    await assistant.start()
+    await user.start()
+
+${texts.map((t) => `    await user.ask("${t}")\n`).join('')}
+    await user.stop()
+    await assistant.stop()
+
+
+if __name__ == "__main__":
+    spade.run(main(), embedded_xmpp_server=True)
+`;
+
+const APPROVE = '@tool(requires_approval=True)';
+
+const exampleCode = shop(APPROVE, ['Refund order A-17', 'yes']).trimEnd();
+
+const exampleTrace: TraceStep[] = [
+    { kind: 'cmd', text: 'uv run refunds.py' },
+    { kind: 'msg', dir: 'out', text: 'Refund order A-17' },
+    { kind: 'sys', text: 'model asks for: refund(order="A-17") — it needs approval' },
+    out('assistant: The agent wants to call refund with {"order": "A-17"}. Do you approve?'),
+    out(''),
+    out("(Reply 'yes' to approve or anything else to reject)"),
+    { kind: 'msg', dir: 'out', text: 'yes' },
+    { kind: 'sys', text: 'approved: refund runs' },
+    out('assistant: Refunded order A-17.'),
+];
+
+const conditional = `def is_large(order: str, amount: float) -> bool:
+    return amount > 100
+
+
+@tool(requires_approval=is_large)   # only large refunds need a yes
+def refund(order: str, amount: float) -> str:
+    \"\"\"Refund an amount of an order to the customer.\"\"\"
+    ...`;
+
+const interruptSnippet = `from spade_llm import ToolContext, tool
+
+
+@tool
+def book_table(restaurant: str, ctx: ToolContext) -> str:
+    \"\"\"Book a table in a restaurant.\"\"\"
+    people = ctx.interrupt("For how many people?")   # pauses until someone answers
+    return f"Table for {people} at {restaurant}."`;
+
+const expertImports = `import spade
+from spade.agent import Agent
+from spade.behaviour import CyclicBehaviour
+from spade_llm import ChatAgent, LLMAgent, LLMProvider
+from spade_llm.tools import HumanInTheLoopTool
+
+`;
+
+const supervisor = `
+class SupervisorAgent(Agent):
+    """Stands in for a person: in real life this is somebody with a chat client."""
+
+    class Answer(CyclicBehaviour):
+        async def run(self):
+            msg = await self.receive(timeout=10)
+            if msg:
+                print("supervisor was asked")
+                reply = msg.make_reply()
+                reply.body = "Approved, go ahead."
+                await self.send(reply)
+
+    async def setup(self):
+        self.add_behaviour(self.Answer())
+
+
+${show}
+`;
+
+const expertMain = (toolsCode: string) => `
+async def main():
+${toolsCode}
+    assistant = LLMAgent(
+        jid="assistant@localhost",
+        password="secret",
+        provider=LLMProvider(model="ollama/llama3.1:8b"),
+        system_prompt="You handle refunds. Ask a human expert when you are not sure.",
+        tools=tools,
+    )
+    supervisor = SupervisorAgent("supervisor@localhost", "secret")
+    user = ChatAgent("user@localhost", "secret", target_agent_jid="assistant@localhost", display_callback=show)
+
+    await supervisor.start()
+    await assistant.start()
+    await user.start()
+
+    await user.ask("Should we approve this refund? Ask a human expert.")
+
+    await user.stop()
+    await assistant.stop()
+    await supervisor.stop()
+
+
+if __name__ == "__main__":
+    spade.run(main(), embedded_xmpp_server=True)
+`;
+
+const expertProgram = (toolsCode: string) => expertImports + supervisor + expertMain(toolsCode);
+
+const QUESTION_LINES = [
+    'assistant: The agent wants to call refund with {"order": "A-17"}. Do you approve?',
+    '',
+    "(Reply 'yes' to approve or anything else to reject)",
+];
+
+const challenges: Challenge[] = [
+    {
+        type: 'code',
+        id: 'approval',
+        prompt: 'This shop refunds an order the moment the model asks for it — the user\'s "yes" arrives too late to matter. Make the <code>refund</code> tool <strong>require approval</strong>, so that it only runs after the "yes".',
+        filename: 'refunds.py',
+        command: 'uv run refunds.py',
+        starter: shop('@tool', ['Refund order A-17', 'yes']),
+        solution: shop(APPROVE, ['Refund order A-17', 'yes']),
+        expected: [...QUESTION_LINES, 'assistant: Refunded order A-17.'],
+        checks: [
+            {
+                pattern: String.raw`@tool\(\s*requires_approval\s*=\s*True\s*\)`,
+                message: 'Ask for the approval in the decorator: @tool(requires_approval=True).',
+            },
+        ],
+        hint: '@tool takes options in brackets. The one you need is requires_approval=True.',
+    },
+    {
+        type: 'choice',
+        id: 'rejected',
+        prompt: 'A tool has <code>requires_approval=True</code>. The agent asks, and the person answers <em>"no, not this one"</em>. What happens?',
+        options: [
+            'The tool runs anyway: the model had already decided.',
+            'The tool does not run, and the model is told that a person rejected the call.',
+            'The agent stops, so that nothing else can go wrong.',
+            'The conversation is lost and the user has to start again.',
+        ],
+        answer: 1,
+        explain: 'Only an approving answer — <em>yes</em>, <em>ok</em>, <em>approve</em>… — lets the call through. Anything else rejects it: the function is not called, and the model receives a result saying that a person rejected it, with their answer, so it can explain that to the user or try something else.',
+        hint: 'The point of an approval is that the model cannot get past it. What would be left of that if a "no" were ignored?',
+    },
+    {
+        type: 'code',
+        id: 'expert',
+        prompt: 'This assistant is told to ask a human expert when it is not sure, but it has no way to do so: <code>tools</code> is empty. Give it a <code>HumanInTheLoopTool</code> that asks <code>supervisor@localhost</code>, with a timeout of 5 seconds.',
+        filename: 'expert.py',
+        command: 'uv run expert.py',
+        starter: expertProgram('    # The assistant needs a way to reach supervisor@localhost\n    tools = []'),
+        solution: expertProgram('    tools = [HumanInTheLoopTool(human_expert_jid="supervisor@localhost", timeout=5)]'),
+        expected: ['supervisor was asked', 'assistant: Approved, go ahead.'],
+        checks: [
+            {
+                pattern: String.raw`HumanInTheLoopTool\s*\(`,
+                message: 'Create the tool with HumanInTheLoopTool(human_expert_jid=..., timeout=...).',
+            },
+        ],
+        hint: 'HumanInTheLoopTool(human_expert_jid="supervisor@localhost", timeout=5) builds the tool. Put it in the tools list.',
+    },
+];
+---
+
+<LearnLayout
+    slug={slug}
+    description="Human-in-the-loop with SPADE-LLM: tools that need a person's approval, tools that ask a question, and an expert the model can consult through XMPP. With runnable Python challenges."
+>
+    <StepPlayer captions={captions}>
+        <svg class="ln-scene" viewBox="0 0 640 250" role="img" aria-label="Animation: an assistant facing a decision it should not take alone, a tool that requires approval, the question travelling to a person, and the answer letting the tool run.">
+            <line class="ln-sc-link" x1="144" y1="125" x2="496" y2="125" />
+
+            <g class="ln-sc-agent" transform="translate(110 125)" style="--c:#d946ef">
+                <circle r="30" /><text class="ln-sc-glyph" y="11">♠</text><text class="ln-sc-label" y="52">assistant</text>
+            </g>
+            <g transform="translate(530 125)">
+                <circle class="l22-human" r="30" />
+                <circle class="l22-head" cy="-8" r="9" />
+                <path class="l22-head" d="M-16 18 a16 14 0 0 1 32 0 z" />
+                <text class="ln-sc-label" y="52">a person</text>
+            </g>
+
+            <text class="ln-sc-label ln-sv ln-s1" x="320" y="60">"Refund order A-17"</text>
+            <text class="ln-sc-note ln-sv ln-s1" x="320" y="222">too important for a model to decide alone</text>
+
+            <g class="ln-sv ln-s2">
+                <rect class="ln-sc-box ln-sc-box-on" x="170" y="40" width="300" height="34" rx="17" />
+                <text class="ln-sc-on-text" x="320" y="62">@tool(requires_approval=True)</text>
+                <text class="ln-sc-note" x="320" y="222">the model may ask for it — a person decides</text>
+            </g>
+
+            <g class="ln-sv ln-s3">
+                <circle class="ln-sc-packet l22-go" cx="150" cy="125" r="7" />
+                <text class="ln-sc-label" x="320" y="100">"Do you approve?"</text>
+                <text class="ln-sc-note" x="320" y="222">this conversation waits — seconds, or hours</text>
+            </g>
+
+            <g class="ln-sv ln-s4">
+                <circle class="ln-sc-packet l22-back" cx="490" cy="125" r="7" />
+                <text class="ln-sc-label" x="320" y="100">"yes"</text>
+                <text class="ln-sc-note" x="320" y="222">only then does refund() run</text>
+            </g>
+        </svg>
+    </StepPlayer>
+
+    <div class="ln-prose">
+        <p>
+            Guardrails stop an agent from doing what it must never do. But many actions are neither
+            forbidden nor routine: they are fine <em>if someone responsible agrees</em>. For those you want
+            a <mark>human in the loop</mark> — the agent does the legwork, and a person takes the decision.
+        </p>
+        <p>
+            SPADE has a natural way to reach a person. XMPP is a chat protocol, so a human with any XMPP
+            chat client has a JID, just like an agent. Asking a person is sending a message.
+        </p>
+
+        <SimulatedModelNote
+            rules={[
+                'It asks for a tool when the request shares a word with the tool\'s name or description.',
+                'In the last challenge there is nobody to chat with, so the expert is played by a small agent, <code>SupervisorAgent</code>, that answers by itself.',
+            ]}
+        />
+
+        <h2>Tools that need a yes</h2>
+        <p>
+            The most direct way to keep a person in charge is to put the rule on the tool itself.
+            <code>@tool(requires_approval=True)</code> lets the model ask for the tool as usual, but before
+            the function runs the agent sends a question — which tool, with which arguments — and that
+            conversation <mark>pauses</mark>. An approving answer (<em>yes</em>, <em>ok</em>,
+            <em>approve</em>…) runs the tool. Any other answer does not, and the model is told that the call
+            was rejected.
+        </p>
+        <p>
+            Here the question goes back to the user, whose <code>ChatAgent</code> shows it; the user's next
+            message is the answer:
+        </p>
+    </div>
+
+    <LiveCodeRunner
+        filename="refunds.py"
+        code={exampleCode}
+        runCommand="uv run refunds.py"
+        agents={[
+            { id: 'user', label: 'user@localhost', icon: 'person-check', color: '#f59e0b' },
+            { id: 'assistant', label: 'assistant@localhost', icon: 'stars', color: '#d946ef' },
+        ]}
+        trace={exampleTrace}
+    />
+
+    <div class="ln-prose">
+        <p>
+            Approval does not have to be all or nothing. <code>requires_approval</code> can also be a
+            function that receives the arguments of the call and decides whether this one needs a person:
+        </p>
+        <pre class="ln-code">{conditional}</pre>
+
+        <h2>Who answers, and when</h2>
+        <p>
+            By default the question goes to whoever wrote the message being answered. To send it to someone
+            else — a supervisor, an on-call engineer — give the agent
+            <code>interrupt_to="supervisor@localhost"</code>. The answer can take seconds or hours: only
+            that conversation waits, and the agent goes on serving all the others. With a conversation
+            store (see the lesson on memory) the wait even survives a restart of the agent.
+        </p>
+
+        <h2>A tool that asks a question</h2>
+        <p>
+            Sometimes a tool is missing a piece of information rather than a permission. A tool that takes
+            a <code>ToolContext</code> parameter can ask for it with <code>ctx.interrupt()</code>: the
+            conversation pauses in the same way, and when the answer arrives the tool runs again from the
+            start, this time getting the answer back.
+        </p>
+        <pre class="ln-code">{interruptSnippet}</pre>
+
+        <h2>An expert the model can consult</h2>
+        <p>
+            The third way leaves the decision to the model. <code>HumanInTheLoopTool</code> is a ready-made
+            tool, called <code>ask_human_expert</code>, that sends a question to a JID that you choose and
+            waits for the reply, for as long as its <code>timeout</code> allows. The model uses it when it
+            thinks it should — typically because the system prompt says <em>ask an expert when you are not
+            sure</em>.
+        </p>
+
+        <div class="ln-callout" style="--c: #f59e0b">
+            <i class="bi bi-exclamation-triangle"></i>
+            <p>
+                <strong>Watch out</strong>
+                A system prompt is a request, not a guarantee. If an action must never happen without a
+                person's yes, do not rely on the model choosing to ask: put
+                <code>requires_approval</code> on the tool that performs it.
+            </p>
+        </div>
+
+        <div class="ln-callout">
+            <i class="bi bi-lightbulb"></i>
+            <p>
+                <strong>Key idea</strong>
+                In a multi-agent system a person is just another participant with a JID. The same
+                messages, threads and timeouts that connect agents connect agents and people.
+            </p>
+        </div>
+    </div>
+
+    <Challenges slug={slug} items={challenges} />
+</LearnLayout>
+
+<style is:global>
+    .l22-human {
+        fill: #f59e0b;
+        stroke: color-mix(in srgb, #f59e0b 30%, transparent);
+        stroke-width: 8;
+    }
+
+    .l22-head {
+        fill: #fff;
+    }
+
+    .l22-go {
+        animation: l22Go 1.8s ease-in-out infinite;
+    }
+
+    .l22-back {
+        animation: l22Back 1.8s ease-in-out infinite;
+    }
+
+    @keyframes l22Go {
+        0% { transform: translateX(0); opacity: 0; }
+        10% { opacity: 1; }
+        85% { transform: translateX(340px); opacity: 1; }
+        100% { transform: translateX(340px); opacity: 0; }
+    }
+
+    @keyframes l22Back {
+        0% { transform: translateX(0); opacity: 0; }
+        10% { opacity: 1; }
+        85% { transform: translateX(-340px); opacity: 1; }
+        100% { transform: translateX(-340px); opacity: 0; }
+    }
+</style>

@@ -1,0 +1,77 @@
+---
+// Layout for a Learn SPADE lesson: course sidebar, lesson header, the lesson
+// body (default slot) and previous/next navigation. Lesson metadata comes from
+// src/data/learn.ts, looked up by slug.
+import BaseLayout from './BaseLayout.astro';
+import Navbar from '../components/Navbar.astro';
+import Footer from '../components/Footer.astro';
+import LearnSidebar from '../components/learn/LearnSidebar.astro';
+import { getLesson, totalLessons, titleHtml, titleText, pad2 } from '../data/learn';
+import '../styles/learn.css';
+
+interface Props {
+  slug: string;
+  description: string;
+}
+
+const { slug, description } = Astro.props;
+const lesson = getLesson(slug);
+const { prev, next } = lesson;
+---
+
+<BaseLayout title={`${titleText(lesson.title)} | Learn SPADE`} description={description}>
+    <Navbar />
+
+    <div class="ln ln-shell">
+        <LearnSidebar current={slug} />
+
+        <main class="ln-main">
+            <article class="ln-article">
+                <header class="ln-lesson-head">
+                    <div class="ln-crumbs">
+                        <span class="ln-pill">♠ Lesson {pad2(lesson.number)} of {totalLessons}</span>
+                        <span>{lesson.section.title}</span>
+                    </div>
+                    <h1 class="ln-lesson-title" set:html={titleHtml(lesson.title)} />
+                    <div class="ln-meta">
+                        {lesson.minutes && <span><i class="bi bi-clock"></i>{lesson.minutes} min read</span>}
+                        {lesson.exercises && <span><i class="bi bi-code-slash"></i>{lesson.exercises} challenges</span>}
+                    </div>
+                </header>
+
+                <slot />
+
+                <nav class="ln-pager" aria-label="Lesson navigation">
+                    {prev && (
+                        prev.ready ? (
+                            <a class="ln-pager-card" href={`/learn/${prev.slug}`}>
+                                <small>← Previous</small>
+                                <strong set:html={titleHtml(prev.title)} />
+                            </a>
+                        ) : (
+                            <div class="ln-pager-card is-soon">
+                                <small>← Previous · coming soon</small>
+                                <strong set:html={titleHtml(prev.title)} />
+                            </div>
+                        )
+                    )}
+                    {next && (
+                        next.ready ? (
+                            <a class="ln-pager-card is-next" href={`/learn/${next.slug}`}>
+                                <small>Next →</small>
+                                <strong set:html={titleHtml(next.title)} />
+                            </a>
+                        ) : (
+                            <div class="ln-pager-card is-next is-soon">
+                                <small>Next · coming soon</small>
+                                <strong set:html={titleHtml(next.title)} />
+                            </div>
+                        )
+                    )}
+                </nav>
+            </article>
+        </main>
+    </div>
+
+    <Footer />
+</BaseLayout>

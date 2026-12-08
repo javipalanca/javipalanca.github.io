@@ -1,0 +1,289 @@
+---
+import LearnLayout from '../../layouts/LearnLayout.astro';
+import StepPlayer from '../../components/learn/StepPlayer.astro';
+import Challenges from '../../components/learn/Challenges.astro';
+import type { Challenge } from '../../components/learn/Challenges.astro';
+import LiveCodeRunner from '../../components/LiveCodeRunner.astro';
+import type { TraceStep } from '../../components/LiveCodeRunner.astro';
+
+const slug = 'pubsub';
+const out = (text: string): TraceStep => ({ kind: 'print', text });
+
+const captions = [
+    'With messages, the sender has to know every receiver. When many agents want the same news, that list becomes a burden.',
+    '<strong>Publish–subscribe</strong> puts a <strong>node</strong> in the middle: a named channel that lives on the server.',
+    'Agents that care about the topic <strong>subscribe</strong> to the node. The publisher never learns who they are.',
+    'When an item is <strong>published</strong>, the server delivers it to every subscriber — one or a thousand.',
+];
+
+const displays = [
+    { y: 50, name: 'hall' },
+    { y: 125, name: 'kitchen' },
+    { y: 200, name: 'garage' },
+];
+
+const imports = `import asyncio
+import spade
+from spade.agent import Agent
+from spade.behaviour import OneShotBehaviour
+from spade_pubsub import PubSubMixin
+
+PUBSUB = "pubsub.localhost"
+
+`;
+
+const station = (createLine: string, items: string[]) => `
+class StationAgent(PubSubMixin, Agent):
+    class Report(OneShotBehaviour):
+        async def run(self):
+            for reading in [${items.map((i) => `"${i}"`).join(', ')}]:
+                await self.agent.pubsub.publish(PUBSUB, "weather", reading)
+
+    async def setup(self):
+${createLine}
+`;
+
+const display = (subscribeLine: string) => `
+class DisplayAgent(PubSubMixin, Agent):
+    def on_item(self, message):
+        item = message["pubsub_event"]["items"]["item"]
+        print(self.name, "shows:", item["payload"].text)
+
+    async def setup(self):
+        self.pubsub.set_on_item_published(self.on_item)
+${subscribeLine}
+`;
+
+const CREATE = '        await self.pubsub.create(PUBSUB, "weather")';
+const SUBSCRIBE = '        await self.pubsub.subscribe(PUBSUB, "weather")';
+
+const mainFor = (names: string[]) => `
+async def main():
+    station = StationAgent("station@localhost", "secret")
+    displays = [${names.map((n) => `DisplayAgent("${n}@localhost", "secret")`).join(', ')}]
+    await station.start()
+    for display in displays:
+        await display.start()
+
+    station.add_behaviour(station.Report())
+    await asyncio.sleep(0.5)
+
+    for agent in [station] + displays:
+        await agent.stop()
+
+
+if __name__ == "__main__":
+    spade.run(main(), embedded_xmpp_server=True)
+`;
+
+const exampleCode = (
+    imports +
+    station(CREATE, ['21 degrees', '22 degrees']) +
+    display(SUBSCRIBE) +
+    mainFor(['hall', 'kitchen'])
+).trimEnd();
+
+const exampleTrace: TraceStep[] = [
+    { kind: 'cmd', text: 'uv run weather_station.py' },
+    { kind: 'sys', text: 'station creates node "weather"' },
+    { kind: 'sys', text: 'hall and kitchen subscribe' },
+    { kind: 'msg', dir: 'out', text: 'publish · 21 degrees' },
+    out('hall shows: 21 degrees'),
+    out('kitchen shows: 21 degrees'),
+    { kind: 'msg', dir: 'out', text: 'publish · 22 degrees' },
+    out('hall shows: 22 degrees'),
+    out('kitchen shows: 22 degrees'),
+];
+
+const subscribeProgram = (line: string) =>
+    imports + station(CREATE, ['sunny']) + display(line) + mainFor(['hall', 'kitchen']);
+
+const createProgram = (line: string) =>
+    imports + station(line, ['rain at noon']) + display(SUBSCRIBE) + mainFor(['hall']);
+
+const challenges: Challenge[] = [
+    {
+        type: 'code',
+        id: 'subscribe',
+        prompt: 'The station publishes and the displays stay blank. Each display registers a callback for published items, but it never <strong>subscribes</strong> to the <code>weather</code> node. Subscribe it.',
+        filename: 'weather_station.py',
+        command: 'uv run weather_station.py',
+        starter: subscribeProgram('        # Subscribe this display to the "weather" node'),
+        solution: subscribeProgram(SUBSCRIBE),
+        expected: ['hall shows: sunny', 'kitchen shows: sunny'],
+        hint: 'self.pubsub.subscribe() takes the address of the pubsub service and the name of the node. It is a coroutine: await it.',
+    },
+    {
+        type: 'choice',
+        id: 'decoupled',
+        prompt: 'A new display, <code>garage@localhost</code>, should also show the weather. What has to change in the <strong>station</strong>?',
+        options: [
+            'Its list of receivers needs the new JID.',
+            'It has to publish each reading one more time.',
+            'Nothing: the new display subscribes to the node, and the station never knows.',
+            'It has to approve the new subscriber first.',
+        ],
+        answer: 2,
+        explain: 'That is the point of publish–subscribe. The publisher knows a node, not an audience. Subscribers come and go by talking to the server, and the publishing code stays exactly the same.',
+        hint: 'Look at the station\'s code in the example. Does a display\'s JID appear anywhere in it?',
+    },
+    {
+        type: 'code',
+        id: 'create',
+        prompt: 'Run this program and read the errors: the display cannot subscribe and the station cannot publish, because the <code>weather</code> node <strong>does not exist</strong>. Make the station create it when it starts.',
+        filename: 'weather_station.py',
+        command: 'uv run weather_station.py',
+        starter: createProgram('        pass  # The "weather" node has to be created before anyone can use it'),
+        solution: createProgram(CREATE),
+        expected: ['hall shows: rain at noon'],
+        hint: 'A node is created with await self.pubsub.create(service, node_name), using the same PUBSUB address and the name "weather".',
+    },
+];
+---
+
+<LearnLayout
+    slug={slug}
+    description="Publish–subscribe in SPADE with the spade_pubsub plugin: create a node, subscribe agents to it and publish items that reach every subscriber. With runnable Python challenges."
+>
+    <StepPlayer captions={captions}>
+        <svg class="ln-scene" viewBox="0 0 640 250" role="img" aria-label="Animation: a publisher that would need to know every receiver, a node placed in the middle, agents subscribing to it, and an item reaching all of them.">
+            <g class="ln-sc-agent" transform="translate(80 125)">
+                <circle r="30" /><text class="ln-sc-glyph" y="11">♠</text><text class="ln-sc-label" y="52">station</text>
+            </g>
+
+            {displays.map((d) => (
+                <g>
+                    <rect class="ln-sc-box" x="490" y={d.y - 18} width="110" height="36" rx="12" />
+                    <text class="ln-sc-label" x="545" y={d.y + 5}>{d.name}</text>
+                </g>
+            ))}
+
+            <!-- Direct messages -->
+            <g class="ln-sv ln-s1">
+                {displays.map((d) => <line class="ln-sc-link" x1="114" y1="125" x2="486" y2={d.y} />)}
+                <text class="ln-sc-note" x="250" y="222">the station must know all three</text>
+            </g>
+
+            <!-- The node -->
+            <g class="ln-sv ln-s2 ln-s3 ln-s4">
+                <line class="ln-sc-link" x1="114" y1="125" x2="246" y2="125" />
+                <rect class="ln-sc-box ln-sc-box-on" x="250" y="100" width="130" height="50" rx="25" />
+                <text class="ln-sc-on-text" x="315" y="130">"weather"</text>
+            </g>
+            <text class="ln-sc-note ln-sv ln-s2" x="315" y="182">a node on the server</text>
+
+            <g class="ln-sv ln-s3 ln-s4">
+                {displays.map((d) => <line class="ln-sc-link" x1="384" y1="125" x2="486" y2={d.y} />)}
+            </g>
+            <text class="ln-sc-note ln-sv ln-s3" x="315" y="182">subscribe</text>
+
+            <g class="ln-sv ln-s4">
+                <circle class="ln-sc-packet l18-go" cx="120" cy="125" r="7" />
+                <text class="ln-sc-note" x="182" y="108">publish</text>
+                {displays.map((d) => <circle class="ln-sc-packet" cx="474" cy={d.y + (125 - d.y) * 0.12} r="5" />)}
+                <text class="ln-sc-note" x="315" y="182">one item, every subscriber</text>
+            </g>
+        </svg>
+    </StepPlayer>
+
+    <div class="ln-prose">
+        <p>
+            Every message so far had a <code>to</code>. That is right for a conversation, and awkward for a
+            broadcast: a weather station that feeds ten displays would need a list of ten JIDs, and
+            somebody to keep the list up to date. <mark>Publish–subscribe</mark> turns it around. The
+            sender publishes to a <em>topic</em>; whoever is interested in the topic signs up for it.
+        </p>
+
+        <h2>A plugin and a mixin</h2>
+        <p>
+            Publish–subscribe is not in SPADE itself but in a plugin, installed with
+            <code>uv add spade_pubsub</code>. A plugin adds abilities to an agent through a
+            <mark>mixin</mark>: an extra class that your agent inherits from, written <em>before</em>
+            <code>Agent</code>. With <code>PubSubMixin</code>, the agent gets a <code>self.pubsub</code>
+            object as soon as it connects.
+        </p>
+
+        <h2>Nodes, subscriptions, items</h2>
+        <div class="ln-table-wrap">
+            <table class="ln-table">
+                <thead>
+                    <tr><th>Call</th><th>What it does</th></tr>
+                </thead>
+                <tbody>
+                    <tr><th>pubsub.create(service, node)</th><td>create a node: a named channel</td></tr>
+                    <tr><th>pubsub.subscribe(service, node)</th><td>start receiving what is published there</td></tr>
+                    <tr><th>pubsub.publish(service, node, payload)</th><td>send an item to all subscribers</td></tr>
+                    <tr><th>pubsub.set_on_item_published(fn)</th><td>choose the function called for each item</td></tr>
+                </tbody>
+            </table>
+        </div>
+        <p>
+            The first argument is always the address of the server's pubsub service, which is not an
+            agent. It is usually <code>pubsub.</code> followed by the name of the server.
+        </p>
+    </div>
+
+    <LiveCodeRunner
+        filename="weather_station.py"
+        code={exampleCode}
+        runCommand="uv run weather_station.py"
+        agents={[
+            { id: 'station', label: 'station@localhost', icon: 'broadcast', color: '#f59e0b' },
+            { id: 'displays', label: 'hall · kitchen', icon: 'display', color: '#2f6bff' },
+        ]}
+        trace={exampleTrace}
+    />
+
+    <div class="ln-prose">
+        <h2>Receiving an item</h2>
+        <p>
+            Items do not arrive through <code>receive()</code>. As with presence, you register a function —
+            plain, or <code>async def</code> — and SPADE calls it. It gets the notification that the server sent, and the text you
+            published is a few levels inside it:
+            <code>message["pubsub_event"]["items"]["item"]["payload"].text</code>. The same path gives you
+            the name of the node, in <code>["items"]["node"]</code>, when one callback serves several
+            subscriptions.
+        </p>
+
+        <h2>Order matters</h2>
+        <p>
+            A node must exist before anyone subscribes or publishes, and a subscriber only receives what is
+            published <em>after</em> it subscribed. That is why <code>main()</code> starts the station
+            first, then the displays, and only then adds the behaviour that publishes.
+        </p>
+
+        <div class="ln-callout">
+            <i class="bi bi-lightbulb"></i>
+            <p>
+                <strong>Key idea</strong>
+                Use a message when you know who should act on it. Use publish–subscribe when you only know
+                what happened, and want anyone who cares to find out.
+            </p>
+        </div>
+
+        <div class="ln-callout" style="--c: #f59e0b">
+            <i class="bi bi-exclamation-triangle"></i>
+            <p>
+                <strong>Watch out</strong>
+                On a real XMPP server the pubsub service has to be enabled, and an agent may need
+                permission to create nodes. The plugin's methods log an error instead of raising an
+                exception, so when nothing arrives, look at the log first.
+            </p>
+        </div>
+    </div>
+
+    <Challenges slug={slug} items={challenges} />
+</LearnLayout>
+
+<style is:global>
+    .l18-go {
+        animation: l18Go 1.6s ease-in-out infinite;
+    }
+
+    @keyframes l18Go {
+        0% { transform: translateX(0); opacity: 0; }
+        10% { opacity: 1; }
+        85% { transform: translateX(120px); opacity: 1; }
+        100% { transform: translateX(120px); opacity: 0; }
+    }
+</style>

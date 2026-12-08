@@ -1,0 +1,259 @@
+---
+import LearnLayout from '../../layouts/LearnLayout.astro';
+import StepPlayer from '../../components/learn/StepPlayer.astro';
+import Challenges from '../../components/learn/Challenges.astro';
+import type { Challenge } from '../../components/learn/Challenges.astro';
+import LiveCodeRunner from '../../components/LiveCodeRunner.astro';
+import type { TraceStep } from '../../components/LiveCodeRunner.astro';
+
+const slug = 'agents-creating-agents';
+const out = (text: string): TraceStep => ({ kind: 'print', text });
+
+const captions = [
+    'So far <code>main()</code> created every agent before anything happened. But the number of agents a system needs is often not known in advance.',
+    'An agent is an ordinary Python object, so a <strong>behaviour can create one</strong>: build it, hand it what it needs, and <code>await</code> its <code>start()</code>.',
+    'The new agents are full citizens: each has its own JID, its own behaviours and its own mailbox, and they run alongside their creator.',
+    'Whoever creates agents is responsible for them: it keeps the references, waits for their results, and stops them when the work is done.',
+];
+
+const workers = [
+    { y: 50, n: 2 },
+    { y: 125, n: 3 },
+    { y: 200, n: 4 },
+];
+
+const imports = `import spade
+from spade.agent import Agent
+from spade.behaviour import OneShotBehaviour
+from spade.message import Message
+
+`;
+
+const worker = `
+class WorkerAgent(Agent):
+    class Square(OneShotBehaviour):
+        async def run(self):
+            number = self.get("number")
+            msg = Message(to="manager@localhost")
+            msg.body = str(number * number)
+            await self.send(msg)
+
+    async def setup(self):
+        self.add_behaviour(self.Square())
+
+`;
+
+const manager = (jidLine: string, startLine: string) => `
+class ManagerAgent(Agent):
+    class Delegate(OneShotBehaviour):
+        async def run(self):
+            workers = []
+            for number in [2, 3, 4]:
+${jidLine}                worker = WorkerAgent(jid, "secret")
+                worker.set("number", number)
+${startLine}                workers.append(worker)
+
+            for _ in workers:
+                result = await self.receive(timeout=2)
+                if not result:
+                    print("a worker did not answer")
+                    break
+                print(result.sender.bare, "says", result.body)
+
+            for worker in workers:
+                await worker.stop()
+            await self.agent.stop()
+
+    async def setup(self):
+        self.add_behaviour(self.Delegate())
+
+
+async def main():
+    manager = ManagerAgent("manager@localhost", "secret")
+    await manager.start()
+    await spade.wait_until_finished(manager)
+
+
+if __name__ == "__main__":
+    spade.run(main(), embedded_xmpp_server=True)
+`;
+
+const JID_LINE = '                jid = f"worker{number}@localhost"\n';
+const START_LINE = '                await worker.start()\n';
+
+const exampleCode = (imports + worker + manager(JID_LINE, START_LINE)).trimEnd();
+
+const exampleTrace: TraceStep[] = [
+    { kind: 'cmd', text: 'uv run manager.py' },
+    { kind: 'ok', text: 'manager@localhost is online' },
+    { kind: 'sys', text: 'manager starts worker2, worker3, worker4' },
+    out('worker2@localhost says 4'),
+    out('worker3@localhost says 9'),
+    out('worker4@localhost says 16'),
+    { kind: 'sys', text: 'manager stops its workers' },
+];
+
+const challenges: Challenge[] = [
+    {
+        type: 'code',
+        id: 'start',
+        prompt: 'The manager builds three workers and waits for their results, but none ever arrives: the workers are created and never set running. <strong>Start each worker.</strong>',
+        filename: 'manager.py',
+        command: 'uv run manager.py',
+        starter: imports + worker + manager(JID_LINE, '                # The worker exists, but it is not running\n'),
+        solution: imports + worker + manager(JID_LINE, START_LINE),
+        expected: ['worker2@localhost says 4', 'worker3@localhost says 9', 'worker4@localhost says 16'],
+        hint: 'Creating the object is not enough: an agent connects and runs its behaviours when you await its start() method.',
+    },
+    {
+        type: 'choice',
+        id: 'lifetime',
+        prompt: 'A manager agent creates five workers and then stops itself, without doing anything about them. What happens to the workers?',
+        options: [
+            'They stop too: an agent\'s children stop with it.',
+            'They keep running: to SPADE they are independent agents.',
+            'They are handed over to <code>main()</code>, which becomes their creator.',
+            'They pause until the manager starts again.',
+        ],
+        answer: 1,
+        explain: 'SPADE has no notion of parent and child. An agent created inside a behaviour is exactly like one created in <code>main()</code>, and it runs until something stops it. That is why the code that creates agents should keep the references and stop them itself.',
+        hint: 'Is there anything in a worker that records who created it?',
+    },
+    {
+        type: 'code',
+        id: 'unique',
+        prompt: 'All three workers are created with the <strong>same JID</strong>, so they are not three agents but one identity used three times, and the manager cannot tell who answered. Give each worker its own JID: <code>worker2@localhost</code>, <code>worker3@localhost</code> and <code>worker4@localhost</code>.',
+        filename: 'manager.py',
+        command: 'uv run manager.py',
+        starter: imports + worker + manager('                jid = "worker@localhost"\n', START_LINE),
+        solution: imports + worker + manager(JID_LINE, START_LINE),
+        expected: ['worker2@localhost says 4', 'worker3@localhost says 9', 'worker4@localhost says 16'],
+        hint: 'Build the JID from the loop variable with an f-string: f"worker{number}@localhost".',
+    },
+];
+---
+
+<LearnLayout
+    slug={slug}
+    description="Create SPADE agents at run time: start new agents from a behaviour, pass them data, collect their results and stop them. With runnable Python challenges."
+>
+    <StepPlayer captions={captions}>
+        <svg class="ln-scene" viewBox="0 0 640 250" role="img" aria-label="Animation: a manager agent alone, then creating three worker agents, the workers running and reporting back, and the manager stopping them.">
+            <g class="ln-sc-agent" transform="translate(110 125)">
+                <circle r="30" /><text class="ln-sc-glyph" y="11">♠</text><text class="ln-sc-label" y="52">manager</text>
+            </g>
+
+            <text class="ln-sc-note ln-sv ln-s1" x="430" y="130">how many workers? it depends on the job</text>
+
+            <g class="ln-sv ln-s2 ln-s3 ln-s4">
+                {workers.map((w) => (
+                    <g>
+                        <line class="ln-sc-link" x1="144" y1="125" x2="456" y2={w.y} />
+                        <g class="ln-sc-agent l19-worker" transform={`translate(480 ${w.y})`} style="--c:#f59e0b">
+                            <circle r="20" /><text class="ln-sc-glyph l19-glyph" y="8">♠</text>
+                        </g>
+                        <text class="ln-sc-note" x="560" y={w.y + 4}>worker{w.n}</text>
+                    </g>
+                ))}
+            </g>
+
+            <g class="ln-sv ln-s2">
+                <rect class="ln-sc-box ln-sc-box-on" x="150" y="18" width="220" height="34" rx="17" />
+                <text class="ln-sc-on-text" x="260" y="40">await worker.start()</text>
+            </g>
+
+            <g class="ln-sv ln-s3">
+                {workers.map((w) => (
+                    <circle class="ln-sc-packet" cx={144 + (456 - 144) * 0.45} cy={125 + (w.y - 125) * 0.45} r="6" />
+                ))}
+                <text class="ln-sc-note" x="250" y="232">each one works and reports back</text>
+            </g>
+
+            <g class="ln-sv ln-s4">
+                <rect class="ln-sc-box ln-sc-box-on" x="150" y="18" width="220" height="34" rx="17" />
+                <text class="ln-sc-on-text" x="260" y="40">await worker.stop()</text>
+                <text class="ln-sc-note" x="250" y="232">created by the manager, stopped by the manager</text>
+            </g>
+        </svg>
+    </StepPlayer>
+
+    <div class="ln-prose">
+        <p>
+            In every program so far, <code>main()</code> decided which agents exist. Real systems are less
+            tidy: orders arrive, users connect, a job turns out to have twelve parts. A multi-agent system
+            should be able to <mark>grow and shrink while it runs</mark> — and in SPADE that takes nothing
+            new, because the code that creates an agent can run anywhere, including inside another agent.
+        </p>
+
+        <h2>Creating an agent from a behaviour</h2>
+        <p>The three steps are the ones <code>main()</code> has always done:</p>
+        <ol>
+            <li><strong>Build it</strong> with a JID and a password: <code>WorkerAgent(jid, "secret")</code>.</li>
+            <li><strong>Give it what it needs</strong> before it starts.</li>
+            <li><strong>Start it</strong>: <code>await worker.start()</code>.</li>
+        </ol>
+        <p>
+            For the second step the example uses the agent's small built-in store:
+            <code>worker.set("number", number)</code> on the outside, and <code>self.get("number")</code>
+            inside any of the worker's behaviours.
+        </p>
+    </div>
+
+    <LiveCodeRunner
+        filename="manager.py"
+        code={exampleCode}
+        runCommand="uv run manager.py"
+        agents={[
+            { id: 'manager', label: 'manager@localhost', icon: 'diagram-3', color: '#2f6bff' },
+            { id: 'workers', label: '3 workers', icon: 'people', color: '#f59e0b' },
+        ]}
+        trace={exampleTrace}
+    />
+
+    <div class="ln-prose">
+        <h2>Every agent needs its own JID</h2>
+        <p>
+            A JID is an identity, and two agents cannot share one: messages for that address could only go
+            to one of them. When you create agents in a loop, build the JID from something unique — a
+            counter, the task number, an order id. Here it is <code>worker2</code>, <code>worker3</code>,
+            <code>worker4</code>.
+        </p>
+
+        <h2>Getting results back</h2>
+        <p>
+            The workers report by message, like any other agent, and the manager collects one result per
+            worker with a timeout. Nothing else connects them. If a result is all you need and the worker
+            is in the same program, you can also hold on to one of its behaviours and
+            <code>await behaviour.join()</code>, as in the lesson on hooks.
+        </p>
+
+        <h2>Cleaning up</h2>
+        <p>
+            An agent created by another agent is not tied to it in any way: it keeps running until it is
+            stopped. So the manager keeps its workers in a list and stops each one when the job is done.
+            A worker can also stop itself with <code>await self.agent.stop()</code> once it has reported.
+        </p>
+
+        <div class="ln-callout" style="--c: #f59e0b">
+            <i class="bi bi-exclamation-triangle"></i>
+            <p>
+                <strong>Watch out</strong>
+                Each agent is a connection to the server and a set of running behaviours. One agent per
+                order is fine; one agent per sensor reading is not. If a job is short and needs no
+                identity of its own, a behaviour is usually the better tool.
+            </p>
+        </div>
+    </div>
+
+    <Challenges slug={slug} items={challenges} />
+</LearnLayout>
+
+<style is:global>
+    .l19-worker circle {
+        stroke-width: 6;
+    }
+
+    .ln-scene text.l19-glyph {
+        font-size: 20px;
+    }
+</style>
