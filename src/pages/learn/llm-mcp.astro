@@ -1,0 +1,334 @@
+---
+import LearnLayout from '../../layouts/LearnLayout.astro';
+import StepPlayer from '../../components/learn/StepPlayer.astro';
+import SimulatedModelNote from '../../components/learn/SimulatedModelNote.astro';
+import Challenges from '../../components/learn/Challenges.astro';
+import type { Challenge } from '../../components/learn/Challenges.astro';
+import LiveCodeRunner from '../../components/LiveCodeRunner.astro';
+import type { TraceStep } from '../../components/LiveCodeRunner.astro';
+
+const slug = 'llm-mcp';
+const out = (text: string): TraceStep => ({ kind: 'print', text });
+
+const captions = [
+    'Writing an <code>LLMTool</code> for every service your agent needs is repetitive — and many services already publish their tools.',
+    '<strong>MCP</strong>, the Model Context Protocol, is a standard way to do that. An <strong>MCP server</strong> is a program that offers tools to any client that connects.',
+    'You give the agent a description of the server. When the agent starts, it connects and <strong>asks which tools exist</strong>.',
+    'From then on the model uses them like any other tool. The call travels to the server, which does the work and returns the result.',
+];
+
+const serverSnippet = `# weather_server.py — a complete MCP server
+from mcp.server.fastmcp import FastMCP
+
+mcp = FastMCP("weather")
+
+
+@mcp.tool()
+def get_forecast(city: str) -> str:
+    """Get the weather forecast for a city"""
+    return f"Forecast for {city}: sunny, 24 degrees."
+
+
+mcp.run()`;
+
+const imports = `import spade
+from spade_llm import ChatAgent, LLMAgent, LLMProvider
+from spade_llm.mcp import StdioServerConfig
+
+`;
+
+const WEATHER = `
+weather_server = StdioServerConfig(
+    name="weather",
+    command="python",
+    args=["weather_server.py"],
+)
+`;
+
+const userAgent = (question: string) => `
+
+QUESTIONS = ["${question}"]
+
+
+def show(text, sender):
+    print("assistant:", text)
+`;
+
+const mainFor = (serversLine: string) => `
+
+async def main():
+    assistant = LLMAgent(
+        jid="assistant@localhost",
+        password="secret",
+        provider=LLMProvider(model="ollama/llama3.1:8b"),
+        system_prompt="You are a helpful assistant. Use your tools when you need them.",
+${serversLine}    )
+    user = ChatAgent("user@localhost", "secret", target_agent_jid="assistant@localhost", display_callback=show)
+
+    await assistant.start()
+    await user.start()
+
+    for question in QUESTIONS:
+        await user.ask(question)
+
+    await user.stop()
+    await assistant.stop()
+
+
+if __name__ == "__main__":
+    spade.run(main(), embedded_xmpp_server=True)
+`;
+
+const exampleCode = (
+    imports +
+    WEATHER +
+    userAgent('What is the forecast for Oslo?') +
+    mainFor('        mcp_servers=[weather_server],\n')
+).trimEnd();
+
+const exampleTrace: TraceStep[] = [
+    { kind: 'cmd', text: 'uv run mcp_agent.py' },
+    { kind: 'sys', text: 'assistant starts weather_server.py and lists its tools' },
+    { kind: 'ok', text: 'tool registered: weather_get_forecast' },
+    { kind: 'msg', dir: 'out', text: 'What is the forecast for Oslo?' },
+    { kind: 'sys', text: 'model asks for: weather_get_forecast(city="Oslo")' },
+    out('assistant: Forecast for Oslo: snow, -2 degrees.'),
+];
+
+const moneyServer = `
+money_server = StdioServerConfig(
+    name="money",
+    command="python",
+    args=["currency_server.py"],
+)
+`;
+
+const mcpServe = `<span class="o"># a gateway agent serves assistant@localhost and translator@localhost to MCP clients</span>
+<span class="p">$</span> uv run spade-llm mcp-serve --jid gateway@localhost --password secret \\
+      --agent assistant@localhost --agent translator@localhost`;
+
+const challenges: Challenge[] = [
+    {
+        type: 'code',
+        id: 'connect',
+        prompt: 'The configuration for the weather server is written, but the assistant was never told about it, so it has no forecast tool. <strong>Connect the agent to the server.</strong>',
+        filename: 'mcp_agent.py',
+        command: 'uv run mcp_agent.py',
+        starter: imports + WEATHER + userAgent('What is the forecast for Madrid?') + mainFor('        # weather_server is defined above, but the agent does not use it\n'),
+        solution: imports + WEATHER + userAgent('What is the forecast for Madrid?') + mainFor('        mcp_servers=[weather_server],\n'),
+        expected: ['assistant: Forecast for Madrid: sunny, 24 degrees.'],
+        hint: 'LLMAgent takes an mcp_servers argument: a list of server configurations.',
+    },
+    {
+        type: 'choice',
+        id: 'discovery',
+        prompt: 'In the example, the agent ends up with a tool called <code>weather_get_forecast</code>. Where did its name, description and parameters come from?',
+        options: [
+            'From an <code>LLMTool</code> defined somewhere in the agent\'s program.',
+            'The model invented them from the system prompt.',
+            'The server announced them when the agent connected and asked for its tools.',
+            'They are built into SPADE-LLM for well-known servers.',
+        ],
+        answer: 2,
+        explain: 'An MCP server describes its own tools. When the agent starts, it connects to each configured server, asks for the list and registers every tool, prefixing its name with the name you gave the server. If the server gains a tool tomorrow, the agent gets it at its next start, with no change in your code.',
+        hint: 'Look at the agent\'s program: is get_forecast mentioned anywhere in it?',
+    },
+    {
+        type: 'code',
+        id: 'second',
+        prompt: 'The user wants to convert money, and there is an MCP server for that: the script <code>currency_server.py</code>, also run with <code>python</code>. Write its configuration, with the name <code>money</code>, and add it to the servers of the agent.',
+        filename: 'mcp_agent.py',
+        command: 'uv run mcp_agent.py',
+        starter:
+            imports +
+            WEATHER +
+            '\n# Describe the server in currency_server.py here, and give it to the agent below\n' +
+            userAgent('Convert 100 euros to USD') +
+            mainFor('        mcp_servers=[weather_server],\n'),
+        solution:
+            imports +
+            WEATHER +
+            moneyServer +
+            userAgent('Convert 100 euros to USD') +
+            mainFor('        mcp_servers=[weather_server, money_server],\n'),
+        expected: ['assistant: 100 EUR is 110.0 USD.'],
+        hint: 'Copy the shape of weather_server: StdioServerConfig(name=..., command="python", args=[...]) with the other script.',
+    },
+];
+---
+
+<LearnLayout
+    slug={slug}
+    description="Connect a SPADE-LLM agent to MCP servers: configure a server, let the agent discover its tools and use them from the model. With runnable Python challenges."
+>
+    <StepPlayer captions={captions}>
+        <svg class="ln-scene" viewBox="0 0 640 250" role="img" aria-label="Animation: an agent with hand-written tools, an MCP server offering tools, the agent discovering them, and a tool call travelling to the server.">
+            <g class="ln-sc-agent" transform="translate(110 125)" style="--c:#d946ef">
+                <circle r="30" /><text class="ln-sc-glyph" y="11">♠</text><text class="ln-sc-label" y="52">assistant</text>
+            </g>
+
+            <g class="ln-sv ln-s1">
+                {[60, 110, 160].map((y, i) => (
+                    <g>
+                        <rect class="ln-sc-box" x="260" y={y} width="150" height="34" rx="10" />
+                        <text class="ln-sc-note" x="335" y={y + 22}>LLMTool #{i + 1}</text>
+                    </g>
+                ))}
+                <text class="ln-sc-note" x="500" y="130">…and the next one?</text>
+            </g>
+
+            <g class="ln-sv ln-s2 ln-s3 ln-s4">
+                <line class="ln-sc-link" x1="144" y1="125" x2="416" y2="125" />
+                <rect class="ln-sc-box" x="420" y="70" width="180" height="110" rx="14" />
+                <text class="ln-sc-label" x="510" y="96">MCP server</text>
+                <rect class="ln-sc-box ln-sc-box-on" x="440" y="112" width="140" height="30" rx="8" />
+                <text class="ln-sc-on-text" x="510" y="132">get_forecast</text>
+                <text class="ln-sc-note" x="510" y="164">weather_server.py</text>
+            </g>
+            <text class="ln-sc-note ln-sv ln-s2" x="280" y="222">a separate program that offers tools</text>
+
+            <g class="ln-sv ln-s3">
+                <circle class="ln-sc-packet l20-back" cx="410" cy="125" r="7" />
+                <text class="ln-sc-label" x="280" y="104">"which tools?"</text>
+                <text class="ln-sc-note" x="280" y="222">discovered when the agent starts</text>
+            </g>
+
+            <g class="ln-sv ln-s4">
+                <circle class="ln-sc-packet l20-go" cx="150" cy="125" r="7" />
+                <text class="ln-sc-label" x="280" y="104">city = "Oslo"</text>
+                <text class="ln-sc-note" x="280" y="222">the server does the work</text>
+            </g>
+        </svg>
+    </StepPlayer>
+
+    <div class="ln-prose">
+        <p>
+            In the lesson on tools you described a Python function so that a model could use it. That is
+            the right way to expose <em>your own</em> code. But for a calendar, a database, a code
+            repository or a search engine, somebody has probably done it already — as an
+            <mark>MCP server</mark>. MCP, the Model Context Protocol, is an open standard for offering tools
+            to models, and an <code>LLMAgent</code> can connect to any server that speaks it.
+        </p>
+
+        <SimulatedModelNote
+            rules={[
+                'A browser cannot start a program, so the two servers of this lesson, <code>weather_server.py</code> and <code>currency_server.py</code>, are simulated too. Any other server configuration reports an error.',
+                'It asks for a tool when the question shares a word with the tool\'s name or description.',
+            ]}
+        />
+
+        <h2>A server is a small program</h2>
+        <p>
+            You will mostly use servers that other people wrote, but it helps to see that there is nothing
+            mysterious inside one. This is a whole MCP server, written with the official Python SDK
+            (<code>uv add mcp</code>):
+        </p>
+        <pre class="ln-code">{serverSnippet}</pre>
+
+        <h2>Connecting an agent</h2>
+        <p>
+            The agent needs to know how to reach the server. A <code>StdioServerConfig</code> says "start
+            this command and talk to it": a name of your choice, the command, and its arguments. Pass a
+            list of configurations as <code>mcp_servers</code> and the agent does the rest.
+        </p>
+    </div>
+
+    <LiveCodeRunner
+        filename="mcp_agent.py"
+        code={exampleCode}
+        runCommand="uv run mcp_agent.py"
+        agents={[
+            { id: 'user', label: 'user@localhost', icon: 'person', color: '#2f6bff' },
+            { id: 'assistant', label: 'assistant@localhost', icon: 'plug', color: '#d946ef' },
+        ]}
+        trace={exampleTrace}
+    />
+
+    <div class="ln-prose">
+        <p>
+            There is no <code>LLMTool</code> in this program. The tool, its description and its parameters
+            all came from the server, and the agent registered it under the name
+            <code>weather_get_forecast</code>: the server's name, an underscore, and the tool's name.
+        </p>
+
+        <p>
+            The agent keeps the connection to each server open, and reopens it if it is lost, so the tools
+            of a server do not pay for a new connection on every call.
+        </p>
+
+        <h2>Three ways to reach a server</h2>
+        <div class="ln-table-wrap">
+            <table class="ln-table">
+                <thead>
+                    <tr><th>Configuration</th><th>The server is…</th></tr>
+                </thead>
+                <tbody>
+                    <tr><th>StdioServerConfig</th><td>a program on the same machine, started by the agent</td></tr>
+                    <tr><th>StreamableHttpServerConfig</th><td>a service reached at a URL</td></tr>
+                    <tr><th>SseServerConfig</th><td>a service reached at a URL, with the older SSE transport</td></tr>
+                </tbody>
+            </table>
+        </div>
+
+        <div class="ln-callout">
+            <i class="bi bi-lightbulb"></i>
+            <p>
+                <strong>Key idea</strong>
+                <code>LLMTool</code> is for functions that live in your program. MCP is for capabilities
+                that live somewhere else. An agent can have both, and the model does not see the
+                difference.
+            </p>
+        </div>
+
+        <div class="ln-callout" style="--c: #f59e0b">
+            <i class="bi bi-exclamation-triangle"></i>
+            <p>
+                <strong>Watch out</strong>
+                An MCP server runs with the permissions you give it, and its tools are called with
+                arguments written by a model. Connect only servers you trust, and remember that guardrails
+                still apply to everything the agent reads and says.
+            </p>
+        </div>
+
+        <h2>The other direction: your agents as an MCP server</h2>
+        <p>
+            MCP also works the other way round. SPADE-LLM can serve your agents as an MCP server, so that
+            an MCP client — Claude Desktop, an IDE, another framework — can talk to them. A small gateway
+            agent sits between both worlds, and each of your agents becomes a tool,
+            <code>ask_&lt;agent&gt;</code>, that sends it a message over XMPP and returns its answer. The
+            agents must already be running, on an XMPP server that the gateway can reach (the last section
+            of the course shows how):
+        </p>
+        <pre class="ln-code" set:html={mcpServe} />
+        <p>
+            Behind that one tool, the agent can use its own tools, ask other agents, or wait for a person:
+            the MCP client only sees the answer.
+        </p>
+    </div>
+
+    <Challenges slug={slug} items={challenges} />
+</LearnLayout>
+
+<style is:global>
+    .l20-go {
+        animation: l20Go 1.8s ease-in-out infinite;
+    }
+
+    .l20-back {
+        animation: l20Back 1.8s ease-in-out infinite;
+    }
+
+    @keyframes l20Go {
+        0% { transform: translateX(0); opacity: 0; }
+        10% { opacity: 1; }
+        85% { transform: translateX(260px); opacity: 1; }
+        100% { transform: translateX(260px); opacity: 0; }
+    }
+
+    @keyframes l20Back {
+        0% { transform: translateX(0); opacity: 0; }
+        10% { opacity: 1; }
+        85% { transform: translateX(-260px); opacity: 1; }
+        100% { transform: translateX(-260px); opacity: 0; }
+    }
+</style>

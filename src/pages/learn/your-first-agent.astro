@@ -1,0 +1,362 @@
+---
+import LearnLayout from '../../layouts/LearnLayout.astro';
+import StepPlayer from '../../components/learn/StepPlayer.astro';
+import Challenges from '../../components/learn/Challenges.astro';
+import type { Challenge } from '../../components/learn/Challenges.astro';
+import LiveCodeRunner from '../../components/LiveCodeRunner.astro';
+
+const slug = 'your-first-agent';
+
+const captions = [
+    '<strong>Created.</strong> <code>ClockAgent("clock@localhost", "secret")</code> is just a Python object so far. Nothing is running and <code>is_alive()</code> is <code>False</code>.',
+    '<strong>Starting.</strong> <code>await agent.start()</code> logs the agent in and then calls your <code>setup()</code> — the place where you give it behaviours.',
+    '<strong>Alive.</strong> The behaviours now run by themselves, while <code>main()</code> carries on with something else or simply waits.',
+    '<strong>Stopped.</strong> <code>stop()</code> ends the behaviours and logs the agent out. It can be called from outside or by the agent itself.',
+];
+
+const states = [
+    { x: 95, label: 'created', step: 1 },
+    { x: 245, label: 'start()', step: 2 },
+    { x: 395, label: 'alive', step: 3 },
+    { x: 545, label: 'stopped', step: 4 },
+];
+
+const clockCode = `import asyncio
+import spade
+from spade.agent import Agent
+from spade.behaviour import CyclicBehaviour
+
+
+class ClockAgent(Agent):
+    class Tick(CyclicBehaviour):
+        async def run(self):
+            print("tick")
+            await asyncio.sleep(1)
+
+    async def setup(self):
+        print("setup: adding behaviours")
+        self.add_behaviour(self.Tick())
+
+
+async def main():
+    agent = ClockAgent("clock@localhost", "secret")
+    print("alive?", agent.is_alive())
+
+    await agent.start()
+    print("alive?", agent.is_alive())
+
+    await asyncio.sleep(2.5)
+    await agent.stop()
+    print("alive?", agent.is_alive())
+
+
+if __name__ == "__main__":
+    spade.run(main(), embedded_xmpp_server=True)`;
+
+const clockAgents = [{ id: 'clock', label: 'clock@localhost', icon: 'clock', color: '#2f6bff' }];
+
+const clockTrace = [
+    { kind: 'cmd' as const, text: 'uv run clock_agent.py' },
+    { kind: 'print' as const, text: 'alive? False' },
+    { kind: 'msg' as const, dir: 'out' as const, text: 'clock@localhost logs in' },
+    { kind: 'print' as const, text: 'setup: adding behaviours' },
+    { kind: 'print' as const, text: 'alive? True' },
+    { kind: 'print' as const, text: 'tick' },
+    { kind: 'print' as const, text: 'tick' },
+    { kind: 'print' as const, text: 'tick' },
+    { kind: 'msg' as const, dir: 'out' as const, text: 'clock@localhost logs out' },
+    { kind: 'print' as const, text: 'alive? False' },
+];
+
+const workerHead = `import spade
+from spade.agent import Agent
+from spade.behaviour import OneShotBehaviour
+
+
+class WorkerAgent(Agent):
+    class Work(OneShotBehaviour):
+        async def run(self):
+            print("Working...")
+            await self.agent.stop()
+
+    async def setup(self):
+        print("Setting up")
+        self.add_behaviour(self.Work())
+
+
+async def main():
+    agent = WorkerAgent("worker@localhost", "secret")
+`;
+const workerTail = `    await spade.wait_until_finished(agent)
+    print("Finished")
+
+
+if __name__ == "__main__":
+    spade.run(main(), embedded_xmpp_server=True)
+`;
+
+const tickerHead = `import asyncio
+import spade
+from spade.agent import Agent
+from spade.behaviour import CyclicBehaviour
+
+
+class TickerAgent(Agent):
+    class Tick(CyclicBehaviour):
+        async def run(self):
+            print("tick")
+            await asyncio.sleep(0.4)
+
+    async def setup(self):
+        self.add_behaviour(self.Tick())
+
+
+async def main():
+    agent = TickerAgent("ticker@localhost", "secret")
+    await agent.start()
+    await asyncio.sleep(1)
+`;
+const tickerTail = `    print("alive?", agent.is_alive())
+
+
+if __name__ == "__main__":
+    spade.run(main(), embedded_xmpp_server=True)
+`;
+
+const asyncWith = `async def main():
+    async with ClockAgent("clock@localhost", "secret") as agent:
+        await asyncio.sleep(3)   # the agent is alive here
+    # …and stopped here`;
+
+const challenges: Challenge[] = [
+    {
+        type: 'code',
+        id: 'start',
+        prompt: 'This agent is created but it never does its work: the program prints <code>Finished</code> straight away. Bring the agent to life.',
+        filename: 'worker_agent.py',
+        command: 'uv run worker_agent.py',
+        starter: workerHead + '    # The agent exists, but nothing has started it\n' + workerTail,
+        solution: workerHead + '    await agent.start()\n' + workerTail,
+        expected: ['Setting up', 'Working...', 'Finished'],
+        checks: [
+            {
+                pattern: String.raw`^(?![\s\S]*\.setup\(\))`,
+                message: 'Do not call setup() yourself — starting the agent does that for you.',
+            },
+        ],
+        hint: 'Creating an agent does not start it. One awaited call between creating it and waiting for it does.',
+    },
+    {
+        type: 'choice',
+        id: 'setup',
+        prompt: 'Which of these do you write but <strong>never call yourself</strong>?',
+        options: [
+            '<code>agent.start()</code>',
+            '<code>setup()</code>',
+            '<code>agent.stop()</code>',
+            '<code>spade.run()</code>',
+        ],
+        answer: 1,
+        explain: 'You define <code>setup()</code>, and SPADE calls it once while the agent is starting. The same is true of a behaviour\'s <code>run()</code>.',
+        hint: 'Look at the example again: one of these names appears after "async def" but never after "await".',
+    },
+    {
+        type: 'code',
+        id: 'stop',
+        prompt: 'This agent ticks for one second, and then the program reports that it is <strong>still alive</strong>. Stop the agent from <code>main()</code> before the last <code>print</code>.',
+        filename: 'ticker_agent.py',
+        command: 'uv run ticker_agent.py',
+        starter: tickerHead + '    # Stop the agent here\n' + tickerTail,
+        solution: tickerHead + '    await agent.stop()\n' + tickerTail,
+        expected: ['tick', 'tick', 'tick', 'alive? False'],
+        checks: [
+            {
+                pattern: String.raw`print\(\s*["']alive\?["']\s*,\s*agent\.is_alive\(\)\s*\)`,
+                message: 'Keep the last print as it was, so that it reports what is_alive() really returns.',
+            },
+        ],
+        hint: 'You already have the agent in a variable. Stopping it is one awaited call, the mirror image of start().',
+    },
+];
+---
+
+<LearnLayout
+    slug={slug}
+    description="Write your first SPADE agent in Python and learn its lifecycle: creating it, start() and setup(), running behaviours, and stop(). Lesson 3 of the free Learn SPADE course."
+>
+    <StepPlayer captions={captions}>
+        <svg class="ln-scene l3-scene" viewBox="0 0 640 250" role="img" aria-label="Animation: an agent moving through four states — created, starting, alive and stopped.">
+            <line class="ln-sc-link" x1="155" y1="168" x2="185" y2="168" />
+            <line class="ln-sc-link" x1="305" y1="168" x2="335" y2="168" />
+            <line class="ln-sc-link" x1="455" y1="168" x2="485" y2="168" />
+
+            {states.map((s) => (
+                <g>
+                    <rect class="ln-sc-box" x={s.x - 60} y="150" width="120" height="36" rx="18" />
+                    <text class="ln-sc-label" x={s.x} y="173">{s.label}</text>
+                    <g class={`ln-sv ln-s${s.step}`}>
+                        <rect class="ln-sc-box ln-sc-box-on" x={s.x - 60} y="150" width="120" height="36" rx="18" />
+                        <text class="ln-sc-on-text" x={s.x} y="173">{s.label}</text>
+                    </g>
+                </g>
+            ))}
+
+            <!-- The agent travels above the state it is in -->
+            <g class="l3-agent">
+                <g class="ln-sc-agent" style="--c:#94a3b8"><circle r="30" /></g>
+                <g class="ln-sc-agent ln-sv ln-s2 ln-s3" style="--c:#2f6bff"><circle r="30" /></g>
+                <circle class="l3-pulse ln-sv ln-s3" r="30" />
+                <text class="ln-sc-glyph" y="11">♠</text>
+            </g>
+
+            <text class="ln-sc-note ln-sv ln-s1" x="95" y="222">is_alive() → False</text>
+            <text class="ln-sc-note ln-sv ln-s2" x="245" y="222">setup() runs here</text>
+            <text class="ln-sc-note ln-sv ln-s3" x="395" y="222">is_alive() → True</text>
+            <text class="ln-sc-note ln-sv ln-s4" x="545" y="222">is_alive() → False</text>
+        </svg>
+    </StepPlayer>
+
+    <div class="ln-prose">
+        <p>
+            You have seen an agent run twice now. This time you will read one line by line, and — more useful
+            in the long run — learn the <mark>lifecycle</mark> every agent goes through: created, started,
+            alive, stopped. Knowing which stage an agent is in explains most of the surprises you will meet
+            when a program does nothing, or never ends.
+        </p>
+
+        <h2>An agent is a class</h2>
+        <p>
+            You write an agent by subclassing <code>Agent</code>. The class says what the agent <em>is</em>;
+            its behaviours say what it <em>does</em>. This one prints <code>tick</code> once a second:
+        </p>
+    </div>
+
+    <LiveCodeRunner
+        filename="clock_agent.py"
+        code={clockCode}
+        runCommand="uv run clock_agent.py"
+        agents={clockAgents}
+        trace={clockTrace}
+    />
+
+    <div class="ln-prose">
+        <p>Follow the output from top to bottom and match it to <code>main()</code>:</p>
+        <ul>
+            <li>
+                <strong>Creating the agent</strong> prints nothing and connects to nothing. The first
+                <code>alive?</code> is <code>False</code>.
+            </li>
+            <li>
+                <strong><code>await agent.start()</code></strong> logs the agent in and calls
+                <code>setup()</code>. When it returns, the agent is alive.
+            </li>
+            <li>
+                <strong>The ticks appear while <code>main()</code> is asleep.</strong> Nobody is calling
+                <code>run()</code>: the behaviour is running on its own. That is autonomy, in three lines of
+                output.
+            </li>
+            <li>
+                <strong><code>await agent.stop()</code></strong> tells the behaviours to end, waits a moment
+                for them to finish, and logs the agent out.
+            </li>
+        </ul>
+
+        <h2>setup() is where an agent gets its behaviours</h2>
+        <p>
+            <code>setup()</code> is the one method almost every agent defines. SPADE calls it once, during
+            <code>start()</code>, and its usual job is to call <code>self.add_behaviour(...)</code>. It is
+            also a good place to prepare anything the agent needs to remember, as ordinary attributes on
+            <code>self</code>.
+        </p>
+
+        <div class="ln-callout">
+            <i class="bi bi-lightbulb"></i>
+            <p>
+                <strong>Key idea</strong>
+                You <em>define</em> <code>setup()</code> and <code>run()</code>, but you never <em>call</em>
+                them. You call <code>start()</code>, and from there the agent runs itself.
+            </p>
+        </div>
+
+        <h2>Two ways to stop</h2>
+        <p>An agent keeps running until something stops it. There are two places that can happen:</p>
+        <ul>
+            <li>
+                <strong>From outside</strong>, as in the clock example: <code>main()</code> holds the agent in a
+                variable and calls <code>await agent.stop()</code>.
+            </li>
+            <li>
+                <strong>From inside</strong>, as in the hello agent of the first lesson: a behaviour decides
+                the work is done and calls <code>await self.agent.stop()</code>.
+            </li>
+        </ul>
+        <p>
+            When the agent stops itself, <code>main()</code> needs a way to wait for it. That is what
+            <code>await spade.wait_until_finished(agent)</code> is for: it returns once the agent is no longer
+            alive.
+        </p>
+
+        <h2>Starting and stopping in one block</h2>
+        <p>
+            When an agent should live exactly as long as a piece of code, an <code>async with</code> block
+            starts it at the top and stops it at the end — even if something in between goes wrong:
+        </p>
+        <pre class="ln-code">{asyncWith}</pre>
+
+        <div class="ln-callout" style="--c: #f59e0b">
+            <i class="bi bi-exclamation-triangle"></i>
+            <p>
+                <strong>Watch out</strong>
+                Everything in SPADE is asynchronous, so pause with <code>await asyncio.sleep(1)</code>, never
+                with <code>time.sleep(1)</code>. The second one freezes the whole program — every agent and
+                every behaviour — until it returns.
+            </p>
+        </div>
+
+        <h2>The lifecycle at a glance</h2>
+        <div class="ln-table-wrap">
+            <table class="ln-table">
+                <thead>
+                    <tr><th>Stage</th><th>How you get there</th><th>What happens</th><th>is_alive()</th></tr>
+                </thead>
+                <tbody>
+                    <tr><th>Created</th><td><code>MyAgent(jid, password)</code></td><td>Nothing yet: it is a plain object</td><td><code>False</code></td></tr>
+                    <tr><th>Starting</th><td><code>await agent.start()</code></td><td>Logs in, then SPADE calls <code>setup()</code>. With no server to log in to, it gives up after 10 s with a <code>ConnectionFailure</code></td><td>—</td></tr>
+                    <tr><th>Alive</th><td><code>start()</code> has returned</td><td>Behaviours run on their own</td><td><code>True</code></td></tr>
+                    <tr><th>Stopped</th><td><code>await agent.stop()</code></td><td>Behaviours are told to end, stop() waits for them (up to 5 s), the agent logs out</td><td><code>False</code></td></tr>
+                </tbody>
+            </table>
+        </div>
+        <p>
+            One last safety net: when <code>main()</code> returns, <code>spade.run()</code> stops any agent
+            that is still alive, so a program never hangs just because you forgot a <code>stop()</code>.
+        </p>
+    </div>
+
+    <Challenges slug={slug} items={challenges} />
+</LearnLayout>
+
+<style is:global>
+    .l3-agent {
+        transform: translate(95px, 88px);
+        transition: transform 0.8s var(--ease-spring);
+    }
+
+    .ln-sp[data-step="2"] .l3-agent { transform: translate(245px, 88px); }
+    .ln-sp[data-step="3"] .l3-agent { transform: translate(395px, 88px); }
+    .ln-sp[data-step="4"] .l3-agent { transform: translate(545px, 88px); }
+
+    .l3-pulse {
+        fill: none;
+        stroke: #2f6bff;
+        stroke-width: 3;
+        transform-box: fill-box;
+        transform-origin: center;
+        animation: l3Pulse 1.6s ease-out infinite;
+    }
+
+    @keyframes l3Pulse {
+        from { transform: scale(1); stroke-opacity: 0.7; }
+        to { transform: scale(1.7); stroke-opacity: 0; }
+    }
+</style>

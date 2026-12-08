@@ -76,7 +76,7 @@ const baseUrl = import.meta.env.BASE_URL;
             <div class="hxp-cap-kicker">04 · Intelligence</div>
             <h2>Reasoning joins the network</h2>
             <p>Plug cognition into any agent: <strong>SPADE-LLM</strong> connects Large Language Models with tools, guardrails and memory, while <strong>SPADE BDI</strong> adds <a href="/agentspeak">AgentSpeak</a> reasoning with beliefs, desires and intentions.</p>
-            <code>agent = LLMAgent("llm@server", "passwd",<br/>&nbsp;&nbsp;provider=LLMProvider.create_openai(...))</code>
+            <code>agent = LLMAgent("llm@server", "passwd",<br/>&nbsp;&nbsp;provider=LLMProvider(model="gpt-5-nano"))</code>
         </div>
 
         <!-- Stage dots -->

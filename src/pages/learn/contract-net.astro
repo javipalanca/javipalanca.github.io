@@ -1,0 +1,322 @@
+---
+import LearnLayout from '../../layouts/LearnLayout.astro';
+import StepPlayer from '../../components/learn/StepPlayer.astro';
+import Challenges from '../../components/learn/Challenges.astro';
+import type { Challenge } from '../../components/learn/Challenges.astro';
+import LiveCodeRunner from '../../components/LiveCodeRunner.astro';
+import type { TraceStep } from '../../components/LiveCodeRunner.astro';
+
+const slug = 'contract-net';
+const out = (text: string): TraceStep => ({ kind: 'print', text });
+
+const captions = [
+    'A manager has a task and several agents that could do it. It sends them all a <strong>call for proposals</strong>: <code>cfp</code>.',
+    'Each one answers with a <code>propose</code> — its offer — or with a <code>refuse</code> if it cannot help.',
+    'The manager compares the offers. The best one gets an <code>accept-proposal</code>; the others get a <code>reject-proposal</code>.',
+    'The winner does the work and reports the result with an <code>inform</code>.',
+];
+
+const couriers = [
+    { y: 50, name: 'courier1', offer: '8' },
+    { y: 125, name: 'courier2', offer: '5' },
+    { y: 200, name: 'courier3', offer: '7' },
+];
+
+const imports = `import spade
+from spade.agent import Agent
+from spade.behaviour import CyclicBehaviour, OneShotBehaviour
+from spade.message import Message
+
+COURIERS = ["courier1@localhost", "courier2@localhost", "courier3@localhost"]
+PRICES = {"courier1": 8, "courier2": 5, "courier3": 7}
+
+`;
+
+const courier = (verbose: boolean) => `
+class CourierAgent(Agent):
+    class Bid(CyclicBehaviour):
+        async def run(self):
+            msg = await self.receive(timeout=10)
+            if not msg:
+                return
+            kind = msg.get_metadata("performative")
+            reply = msg.make_reply()
+            if kind == "cfp":
+                reply.set_metadata("performative", "propose")
+                reply.body = str(PRICES[self.agent.name])
+                await self.send(reply)
+            elif kind == "accept-proposal":
+${verbose ? '                print(self.agent.name + ": delivering")\n' : ''}                reply.set_metadata("performative", "inform")
+                reply.body = "delivered"
+                await self.send(reply)
+${verbose ? '            elif kind == "reject-proposal":\n                print(self.agent.name + ": not chosen")\n' : ''}
+    async def setup(self):
+        self.add_behaviour(self.Bid())
+
+`;
+
+const managerHead = `
+class ManagerAgent(Agent):
+    class Contract(OneShotBehaviour):
+        async def run(self):
+            # 1. Call for proposals
+            for jid in COURIERS:
+                cfp = Message(to=jid)
+                cfp.set_metadata("performative", "cfp")
+                cfp.body = "parcel to the station"
+                await self.send(cfp)
+
+            # 2. Collect one answer from each courier
+            proposals = []
+            for _ in COURIERS:
+                answer = await self.receive(timeout=5)
+                if answer and answer.get_metadata("performative") == "propose":
+                    proposals.append(answer)
+
+`;
+
+const managerTail = `
+            # 4. Wait for the result
+            result = await self.receive(timeout=5)
+            if result:
+                print("result:", result.body)
+            await self.agent.stop()
+
+    async def setup(self):
+        self.add_behaviour(self.Contract())
+
+
+async def main():
+    couriers = [CourierAgent(jid, "secret") for jid in COURIERS]
+    for courier in couriers:
+        await courier.start()
+    manager = ManagerAgent("manager@localhost", "secret")
+    await manager.start()
+
+    await spade.wait_until_finished(manager)
+    for courier in couriers:
+        await courier.stop()
+
+
+if __name__ == "__main__":
+    spade.run(main(), embedded_xmpp_server=True)
+`;
+
+const PICK_BEST = '            best = min(proposals, key=lambda m: int(m.body))\n';
+const PRINT_WINNER = '            print("winner:", best.sender.bare, "for", best.body)\n';
+
+const decideAll = `            # 3. Accept the best offer, reject the rest
+${PICK_BEST}${PRINT_WINNER}            for proposal in proposals:
+                decision = proposal.make_reply()
+                if proposal is best:
+                    decision.set_metadata("performative", "accept-proposal")
+                else:
+                    decision.set_metadata("performative", "reject-proposal")
+                await self.send(decision)
+`;
+
+const exampleCode = (imports + courier(false) + managerHead + decideAll + managerTail).trimEnd();
+
+const exampleTrace: TraceStep[] = [
+    { kind: 'cmd', text: 'uv run contract_net.py' },
+    { kind: 'msg', dir: 'out', text: 'cfp × 3 · parcel to the station' },
+    { kind: 'msg', dir: 'in', text: 'propose · 8, 5, 7' },
+    out('winner: courier2@localhost for 5'),
+    { kind: 'msg', dir: 'out', text: 'accept-proposal → courier2 · reject-proposal → others' },
+    { kind: 'msg', dir: 'in', text: 'inform · delivered' },
+    out('result: delivered'),
+];
+
+const acceptOnly = (pick: string) => `            # 3. Accept the best offer
+${pick}${PRINT_WINNER}            decision = best.make_reply()
+            decision.set_metadata("performative", "accept-proposal")
+            await self.send(decision)
+`;
+
+const bestProgram = (pick: string) => imports + courier(false) + managerHead + acceptOnly(pick) + managerTail;
+
+const sortedLoop = (rejectLines: string) => `            # 3. Accept the best offer, reject the rest
+${PICK_BEST}            for proposal in sorted(proposals, key=lambda m: str(m.sender)):
+                decision = proposal.make_reply()
+                if proposal is best:
+                    decision.set_metadata("performative", "accept-proposal")
+                    await self.send(decision)
+${rejectLines}`;
+
+const rejectProgram = (rejectLines: string) =>
+    imports + courier(true) + managerHead + sortedLoop(rejectLines) + managerTail;
+
+const challenges: Challenge[] = [
+    {
+        type: 'code',
+        id: 'best',
+        prompt: 'This manager awards the contract to <strong>whoever answers first</strong>, which is not the cheapest courier. Make it choose the proposal with the lowest price. (The price is in the body of each proposal, as text.)',
+        filename: 'contract_net.py',
+        command: 'uv run contract_net.py',
+        starter: bestProgram('            best = proposals[0]\n'),
+        solution: bestProgram(PICK_BEST),
+        expected: ['winner: courier2@localhost for 5', 'result: delivered'],
+        hint: 'min() takes a key function. The body is a string, so compare int(m.body): min(proposals, key=lambda m: int(m.body)).',
+    },
+    {
+        type: 'choice',
+        id: 'losers',
+        prompt: 'Three couriers made a proposal and one was accepted. What should the manager do about the other two?',
+        options: [
+            'Nothing: when they hear no more, they will work it out.',
+            'Send them a <code>reject-proposal</code>, so that they know they are free.',
+            'Send them a <code>refuse</code>.',
+            'Send them an <code>inform</code> with the name of the winner.',
+        ],
+        answer: 1,
+        explain: 'An agent that has made an offer may be holding resources for it — a van, a time slot. A <code>reject-proposal</code> releases it at once. (<code>refuse</code> goes the other way: it is what a participant answers to a <code>cfp</code> it does not want.)',
+        hint: 'Put yourself in the place of a courier that offered a price and is waiting.',
+    },
+    {
+        type: 'code',
+        id: 'reject',
+        prompt: 'The couriers in this program say what happens to them, and two of them say nothing: the manager accepts the winner and forgets the rest. Send a <code>reject-proposal</code> to every courier that was not chosen.',
+        filename: 'contract_net.py',
+        command: 'uv run contract_net.py',
+        starter: rejectProgram('                # The couriers that were not chosen are still waiting\n'),
+        solution: rejectProgram(
+            '                else:\n                    decision.set_metadata("performative", "reject-proposal")\n                    await self.send(decision)\n',
+        ),
+        expected: ['courier1: not chosen', 'courier2: delivering', 'courier3: not chosen', 'result: delivered'],
+        hint: 'Add an else branch to the if: set the performative of decision to "reject-proposal" and send it.',
+    },
+];
+---
+
+<LearnLayout
+    slug={slug}
+    description="The Contract Net protocol in SPADE: delegate a task by calling for proposals, comparing offers and accepting the best one, using FIPA performatives. With runnable Python challenges."
+>
+    <StepPlayer captions={captions}>
+        <svg class="ln-scene" viewBox="0 0 640 250" role="img" aria-label="Animation: a manager sends a call for proposals to three couriers, receives their offers, accepts the cheapest and gets the result.">
+            {couriers.map((c) => <line class="ln-sc-link" x1="134" y1="125" x2="466" y2={c.y} />)}
+
+            <g class="ln-sc-agent" transform="translate(100 125)">
+                <circle r="30" /><text class="ln-sc-glyph" y="11">♠</text><text class="ln-sc-label" y="52">manager</text>
+            </g>
+
+            {couriers.map((c, i) => (
+                <g>
+                    <rect class="ln-sc-box" x="470" y={c.y - 18} width="130" height="36" rx="12" />
+                    <text class="ln-sc-label" x="535" y={c.y + 5}>{c.name}</text>
+                    {i === 1 && (
+                        <g class="ln-sv ln-s3 ln-s4">
+                            <rect class="ln-sc-box ln-sc-box-on" x="470" y={c.y - 18} width="130" height="36" rx="12" />
+                            <text class="ln-sc-on-text" x="535" y={c.y + 5}>{c.name}</text>
+                        </g>
+                    )}
+                    <text class="ln-sc-note ln-sv ln-s1" x="400" y={c.y - 8 + (i - 1) * 6}>cfp</text>
+                    <text class="ln-sc-label ln-sv ln-s2" x="400" y={c.y - 8 + (i - 1) * 6}>{c.offer}</text>
+                    <text class={`ln-sv ln-s3 ${i === 1 ? 'l17-yes' : 'l17-no'}`} x="400" y={c.y - 8 + (i - 1) * 6}>
+                        {i === 1 ? 'accept' : 'reject'}
+                    </text>
+                </g>
+            ))}
+
+            <text class="ln-sc-note ln-sv ln-s1" x="230" y="222">"who can deliver this parcel?"</text>
+            <text class="ln-sc-note ln-sv ln-s2" x="230" y="222">propose: a price each</text>
+            <text class="ln-sc-note ln-sv ln-s3" x="230" y="222">5 is the best offer</text>
+            <g class="ln-sv ln-s4">
+                <text class="ln-sc-label" x="400" y="111">inform</text>
+                <text class="ln-sc-note" x="230" y="222">"delivered"</text>
+            </g>
+        </svg>
+    </StepPlayer>
+
+    <div class="ln-prose">
+        <p>
+            With request–reply, an agent asks one particular agent for something. But often there are
+            several agents that could do a job, and you do not know in advance which one is free, closest
+            or cheapest. Asking them one by one is slow. The <mark>Contract Net</mark> protocol solves it
+            the way a company does: publish the job, collect offers, award a contract.
+        </p>
+
+        <h2>Four steps, six performatives</h2>
+        <div class="ln-table-wrap">
+            <table class="ln-table">
+                <thead>
+                    <tr><th>Step</th><th>Who</th><th>Performative</th></tr>
+                </thead>
+                <tbody>
+                    <tr><th>1. Announce the task</th><td>manager → all</td><td><code>cfp</code></td></tr>
+                    <tr><th>2. Make an offer, or decline</th><td>each participant → manager</td><td><code>propose</code> / <code>refuse</code></td></tr>
+                    <tr><th>3. Award the contract</th><td>manager → each bidder</td><td><code>accept-proposal</code> / <code>reject-proposal</code></td></tr>
+                    <tr><th>4. Report the result</th><td>winner → manager</td><td><code>inform</code> / <code>failure</code></td></tr>
+                </tbody>
+            </table>
+        </div>
+        <p>
+            Nothing here is new machinery. It is messages, performatives and <code>make_reply()</code>,
+            arranged in an order that every participant knows. That shared order is what a
+            <mark>protocol</mark> is.
+        </p>
+    </div>
+
+    <LiveCodeRunner
+        filename="contract_net.py"
+        code={exampleCode}
+        runCommand="uv run contract_net.py"
+        agents={[
+            { id: 'manager', label: 'manager@localhost', icon: 'clipboard-check', color: '#2f6bff' },
+            { id: 'couriers', label: '3 couriers', icon: 'truck', color: '#f59e0b' },
+        ]}
+        trace={exampleTrace}
+    />
+
+    <div class="ln-prose">
+        <h2>Reading the two sides</h2>
+        <p>
+            The <strong>manager</strong> is a one-shot behaviour that walks through the protocol from top to
+            bottom: send, collect, decide, wait. Because each <code>receive()</code> is awaited, the code
+            reads like the description of the protocol.
+        </p>
+        <p>
+            Each <strong>courier</strong> is a cyclic behaviour that looks at the performative of whatever
+            arrives and reacts to it. It does not need to remember where it is in the conversation: the
+            message says so. The same courier can serve many managers at once.
+        </p>
+
+        <h2>Why it works well</h2>
+        <ul>
+            <li>
+                <strong>The manager does not need to know the couriers' state.</strong> Each one decides
+                locally whether to bid and at what price.
+            </li>
+            <li>
+                <strong>It adapts by itself.</strong> A new courier only has to answer <code>cfp</code>
+                messages; a busy one refuses; one that has gone away is covered by the timeout.
+            </li>
+        </ul>
+
+        <div class="ln-callout" style="--c: #f59e0b">
+            <i class="bi bi-exclamation-triangle"></i>
+            <p>
+                <strong>Watch out</strong>
+                The example waits for exactly one answer per courier, with a timeout on each. In a real
+                system, give the whole collection phase a deadline instead, and decide with the proposals
+                that arrived in time: a single silent participant should not hold up the contract.
+            </p>
+        </div>
+    </div>
+
+    <Challenges slug={slug} items={challenges} />
+</LearnLayout>
+
+<style is:global>
+    .ln-scene text.l17-yes {
+        fill: var(--ln-ok);
+        font-size: 13px;
+        font-weight: 700;
+    }
+
+    .ln-scene text.l17-no {
+        fill: var(--ln-bad);
+        font-size: 13px;
+        font-weight: 700;
+    }
+</style>

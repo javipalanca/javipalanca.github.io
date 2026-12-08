@@ -1,0 +1,307 @@
+---
+import LearnLayout from '../../layouts/LearnLayout.astro';
+import StepPlayer from '../../components/learn/StepPlayer.astro';
+import Challenges from '../../components/learn/Challenges.astro';
+import type { Challenge } from '../../components/learn/Challenges.astro';
+import LiveCodeRunner from '../../components/LiveCodeRunner.astro';
+import type { TraceStep } from '../../components/LiveCodeRunner.astro';
+
+const slug = 'periodic-and-timeout';
+const out = (text: string): TraceStep => ({ kind: 'print', text });
+
+const captions = [
+    'A <strong>PeriodicBehaviour</strong> executes <code>run()</code> at a steady pace: once every <code>period</code> seconds, starting right away.',
+    'Give it a <code>start_at</code> and the first run waits until that moment. After that the pace is the same.',
+    'A <strong>TimeoutBehaviour</strong> executes <code>run()</code> exactly once, at the moment given by <code>start_at</code>. It is an alarm clock.',
+    'Together they cover most timing needs: do something <strong>regularly</strong>, and something else at a <strong>deadline</strong>.',
+];
+
+// Timeline geometry: one second = 100 SVG units, starting at x = 70.
+const seconds = [0, 1, 2, 3, 4, 5];
+const at = (s: number) => 70 + s * 100;
+
+const exampleCode = `import datetime
+import spade
+from spade.agent import Agent
+from spade.behaviour import PeriodicBehaviour, TimeoutBehaviour
+
+
+class HeartAgent(Agent):
+    class Beat(PeriodicBehaviour):
+        async def run(self):
+            print("beat")
+
+    class TimeUp(TimeoutBehaviour):
+        async def run(self):
+            print("time is up")
+            await self.agent.stop()
+
+    async def setup(self):
+        self.add_behaviour(self.Beat(period=1))
+
+        deadline = datetime.datetime.now() + datetime.timedelta(seconds=3.5)
+        self.add_behaviour(self.TimeUp(start_at=deadline))
+
+
+async def main():
+    agent = HeartAgent("heart@localhost", "secret")
+    await agent.start()
+    await spade.wait_until_finished(agent)
+
+
+if __name__ == "__main__":
+    spade.run(main(), embedded_xmpp_server=True)`;
+
+const exampleTrace: TraceStep[] = [
+    { kind: 'cmd', text: 'uv run heart_agent.py' },
+    out('beat'),
+    { kind: 'sys', text: '1 s' },
+    out('beat'),
+    { kind: 'sys', text: '1 s' },
+    out('beat'),
+    { kind: 'sys', text: '1 s' },
+    out('beat'),
+    { kind: 'sys', text: '0.5 s' },
+    out('time is up'),
+];
+
+const beatHead = `import spade
+from spade.agent import Agent
+from spade.behaviour import PeriodicBehaviour
+
+
+class HeartAgent(Agent):
+    class Beat(PeriodicBehaviour):
+        async def run(self):
+            self.agent.beats += 1
+            print("beat", self.agent.beats)
+            if self.agent.beats == 3:
+                await self.agent.stop()
+
+    async def setup(self):
+        self.beats = 0
+`;
+const beatTail = `
+
+async def main():
+    agent = HeartAgent("heart@localhost", "secret")
+    await agent.start()
+    await spade.wait_until_finished(agent)
+
+
+if __name__ == "__main__":
+    spade.run(main(), embedded_xmpp_server=True)
+`;
+
+const alarmHead = `import datetime
+import spade
+from spade.agent import Agent
+from spade.behaviour import PeriodicBehaviour, TimeoutBehaviour
+
+
+class HeartAgent(Agent):
+    class Beat(PeriodicBehaviour):
+        async def run(self):
+            print("beat")
+
+    class Alarm(TimeoutBehaviour):
+        async def run(self):
+            print("ring!")
+            await self.agent.stop()
+
+    async def setup(self):
+        self.add_behaviour(self.Beat(period=0.4))
+        when = datetime.datetime.now() + datetime.timedelta(seconds=1)
+`;
+const alarmTail = `
+
+async def main():
+    agent = HeartAgent("heart@localhost", "secret")
+    await agent.start()
+    await spade.wait_until_finished(agent)
+
+
+if __name__ == "__main__":
+    spade.run(main(), embedded_xmpp_server=True)
+`;
+
+const challenges: Challenge[] = [
+    {
+        type: 'code',
+        id: 'period',
+        prompt: 'Run this program and read the error: the <code>Beat</code> behaviour is created without saying how often it should run. Make it beat every <strong>0.2 seconds</strong>.',
+        filename: 'heart_agent.py',
+        command: 'uv run heart_agent.py',
+        starter: beatHead + '        self.add_behaviour(self.Beat())\n' + beatTail,
+        solution: beatHead + '        self.add_behaviour(self.Beat(period=0.2))\n' + beatTail,
+        expected: ['beat 1', 'beat 2', 'beat 3'],
+        checks: [
+            {
+                pattern: String.raw`Beat\(\s*(period\s*=\s*)?0?\.2\s*\)`,
+                message: 'The period should be 0.2 seconds.',
+            },
+        ],
+        hint: 'A PeriodicBehaviour takes its period, in seconds, when you create it: Beat(period=...).',
+    },
+    {
+        type: 'choice',
+        id: 'first-run',
+        prompt: 'An agent adds <code>Beat(period=2)</code> in <code>setup()</code>, with no <code>start_at</code>. When does <code>run()</code> execute for the first time?',
+        options: [
+            'Two seconds after the agent starts.',
+            'As soon as the agent starts, and then every two seconds.',
+            'Never, until another behaviour triggers it.',
+            'Exactly once, two seconds after the agent starts.',
+        ],
+        answer: 1,
+        explain: 'Without <code>start_at</code> the first run happens straight away; the period is the gap between one run and the next. To delay the first run, pass <code>start_at</code>.',
+        hint: 'In the example, how long after starting did the first "beat" appear?',
+    },
+    {
+        type: 'code',
+        id: 'alarm',
+        prompt: 'This heart beats forever. An <code>Alarm</code> behaviour is ready, and <code>setup()</code> already works out <code>when</code> it should go off — but it is never added. Add it.',
+        filename: 'heart_agent.py',
+        command: 'uv run heart_agent.py',
+        starter: alarmHead + '        # Add the Alarm so that it goes off at `when`\n' + alarmTail,
+        solution: alarmHead + '        self.add_behaviour(self.Alarm(start_at=when))\n' + alarmTail,
+        expected: ['beat', 'beat', 'beat', 'ring!'],
+        timeoutMs: 4000,
+        hint: 'A TimeoutBehaviour takes the moment to run as start_at when you create it. Then add it like any other behaviour.',
+    },
+];
+---
+
+<LearnLayout
+    slug={slug}
+    description="Schedule work in a SPADE agent: PeriodicBehaviour runs at a fixed interval and TimeoutBehaviour runs once at a given time. With runnable Python challenges."
+>
+    <StepPlayer captions={captions}>
+        <svg class="ln-scene" viewBox="0 0 640 250" role="img" aria-label="Animation: a timeline showing a periodic behaviour running every second, the same behaviour with a delayed start, and a timeout behaviour that runs once.">
+            <!-- Time axis -->
+            <line class="l5-axis" x1="70" y1="195" x2="590" y2="195" />
+            {seconds.map((s) => (
+                <g>
+                    <line class="l5-axis" x1={at(s)} y1="190" x2={at(s)} y2="200" />
+                    <text class="ln-sc-note" x={at(s)} y="220">{s}s</text>
+                </g>
+            ))}
+
+            <!-- Periodic, from the start (steps 1 and 4) -->
+            <g class="ln-sv ln-s1 ln-s4">
+                <text class="ln-sc-label l5-left" x="60" y="62">Beat(period=1)</text>
+                {seconds.map((s) => <circle class="l5-run" cx={at(s)} cy="88" r="9" />)}
+            </g>
+
+            <!-- Periodic with start_at (step 2) -->
+            <g class="ln-sv ln-s2">
+                <text class="ln-sc-label l5-left" x="60" y="62">Beat(period=1, start_at=…)</text>
+                <line class="ln-sc-link" x1={at(2)} y1="74" x2={at(2)} y2="195" />
+                <text class="ln-sc-note" x={at(2)} y="118">start_at</text>
+                {seconds.filter((s) => s >= 2).map((s) => <circle class="l5-run" cx={at(s)} cy="88" r="9" />)}
+            </g>
+
+            <!-- Timeout (steps 3 and 4) -->
+            <g class="ln-sv ln-s3 ln-s4">
+                <text class="ln-sc-label l5-left" x="60" y="140">TimeUp(start_at=…)</text>
+                <line class="ln-sc-link" x1={at(3.5)} y1="166" x2={at(3.5)} y2="195" />
+                <circle class="l5-once" cx={at(3.5)} cy="158" r="10" />
+                <text class="ln-sc-note" x={at(3.5) + 46} y="162">once</text>
+            </g>
+        </svg>
+    </StepPlayer>
+
+    <div class="ln-prose">
+        <p>
+            You could build a timer out of a cyclic behaviour and <code>asyncio.sleep()</code>, and in the last
+            lesson you did. But "do this every few seconds" and "do this at a certain time" are so common
+            that SPADE has a behaviour for each. They say what you mean, and they keep better time.
+        </p>
+
+        <h2>PeriodicBehaviour: every N seconds</h2>
+        <p>
+            You write <code>run()</code> as usual and pass the <mark>period</mark>, in seconds, when you create
+            the behaviour. The first run happens immediately; each following run happens one period after the
+            previous one <em>started</em>.
+        </p>
+        <p>
+            That last detail is the difference from sleeping in a cyclic behaviour. If <code>run()</code>
+            takes 0.3 s and then sleeps for 1 s, it repeats every 1.3 s and slowly drifts. A periodic
+            behaviour with <code>period=1</code> repeats every second.
+        </p>
+
+        <h2>TimeoutBehaviour: once, at a given time</h2>
+        <p>
+            A timeout behaviour is a one-shot with an appointment. You pass <code>start_at</code>, a
+            <code>datetime</code>, and <code>run()</code> executes once when the clock gets there. "In 3.5
+            seconds" is written as now plus a <code>timedelta</code>:
+        </p>
+    </div>
+
+    <LiveCodeRunner
+        filename="heart_agent.py"
+        code={exampleCode}
+        runCommand="uv run heart_agent.py"
+        agents={[{ id: 'heart', label: 'heart@localhost', icon: 'heart-pulse', color: '#06b6d4' }]}
+        trace={exampleTrace}
+    />
+
+    <div class="ln-prose">
+        <p>
+            Four beats — at 0, 1, 2 and 3 seconds — and then the deadline arrives and stops the agent. The two
+            behaviours know nothing about each other; the agent simply has both.
+        </p>
+
+        <div class="ln-callout">
+            <i class="bi bi-lightbulb"></i>
+            <p>
+                <strong>Key idea</strong>
+                <code>start_at</code> is a point in time, not a delay. Build it from
+                <code>datetime.datetime.now()</code> plus a <code>timedelta</code> at the moment you add the
+                behaviour.
+            </p>
+        </div>
+
+        <h2>Choosing a behaviour</h2>
+        <div class="ln-table-wrap">
+            <table class="ln-table">
+                <thead>
+                    <tr><th>You want to…</th><th>Use</th><th>Created with</th></tr>
+                </thead>
+                <tbody>
+                    <tr><th>do something once, now</th><td>OneShotBehaviour</td><td><code>MyBehaviour()</code></td></tr>
+                    <tr><th>keep doing something</th><td>CyclicBehaviour</td><td><code>MyBehaviour()</code></td></tr>
+                    <tr><th>do something every N seconds</th><td>PeriodicBehaviour</td><td><code>MyBehaviour(period=N)</code></td></tr>
+                    <tr><th>do something once, later</th><td>TimeoutBehaviour</td><td><code>MyBehaviour(start_at=when)</code></td></tr>
+                </tbody>
+            </table>
+        </div>
+        <p>
+            A periodic behaviour is still cyclic underneath: it runs until it is killed or its agent stops,
+            and everything you learned about <code>kill()</code> applies to it. Between runs it is waiting
+            for its next turn, and <code>kill()</code> ends that wait at once: you never have to wait a
+            whole period for it to stop. The same goes for a timeout behaviour that has not fired yet.
+        </p>
+    </div>
+
+    <Challenges slug={slug} items={challenges} />
+</LearnLayout>
+
+<style is:global>
+    .l5-axis {
+        stroke: var(--ln-muted);
+        stroke-width: 1.5;
+    }
+
+    .ln-scene text.l5-left {
+        text-anchor: start;
+    }
+
+    .l5-run {
+        fill: var(--primary-color);
+    }
+
+    .l5-once {
+        fill: #f59e0b;
+    }
+</style>

@@ -1,0 +1,80 @@
+---
+// Shown in every LLM lesson: the browser has no language model, so the
+// challenges run against a small rule-based stand-in (spade_llm-lite).
+interface Props {
+    /** Extra rule(s) of the simulated model that matter in this lesson (HTML). */
+    rules?: string[];
+}
+
+const { rules = [] } = Astro.props;
+---
+
+<details class="ln-sim-note">
+    <summary>
+        <i class="bi bi-cpu"></i>
+        <span><strong>In this browser, the model is simulated.</strong> What does that mean?</span>
+    </summary>
+    <div class="ln-sim-body">
+        <p>
+            There is no language model in this page. The code you run here is the real SPADE-LLM API, but
+            behind <code>LLMProvider</code> sits a handful of fixed rules instead of a model, so that the
+            challenges always give the same output and can be checked.
+        </p>
+        <ul>
+            {rules.map((rule) => <li set:html={rule} />)}
+            <li>Anything else is simply repeated back: <code>You said: …</code></li>
+        </ul>
+        <p>
+            On your own machine the same code talks to a real model, and its answers will be richer and
+            different every time. You need <code>uv add spade_llm</code> and a model: a local one
+            through <a href="https://ollama.com" rel="noopener">Ollama</a>, or a hosted one with an API key.
+            To try the programs without any model, swap <code>LLMProvider</code> for SPADE-LLM's
+            <code>ScriptedProvider</code>, which answers from a list that you write.
+        </p>
+    </div>
+</details>
+
+<style>
+    .ln-sim-note {
+        border: 1px dashed color-mix(in srgb, #8b5cf6 55%, transparent);
+        background: color-mix(in srgb, #8b5cf6 7%, transparent);
+        border-radius: var(--radius-md, 12px);
+        margin: 0 0 1.4rem;
+        font-size: 0.93rem;
+    }
+
+    .ln-sim-note summary {
+        display: flex;
+        align-items: center;
+        gap: 0.6rem;
+        padding: 0.7rem 1rem;
+        cursor: pointer;
+        list-style: none;
+    }
+
+    .ln-sim-note summary::-webkit-details-marker {
+        display: none;
+    }
+
+    .ln-sim-note summary i {
+        color: #8b5cf6;
+        font-size: 1.1rem;
+    }
+
+    .ln-sim-note summary span {
+        color: var(--ln-muted);
+    }
+
+    .ln-sim-note summary strong {
+        color: var(--ln-text);
+    }
+
+    .ln-sim-body {
+        padding: 0 1rem 0.4rem 2.7rem;
+    }
+
+    .ln-sim-body p,
+    .ln-sim-body ul {
+        margin: 0 0 0.7rem;
+    }
+</style>

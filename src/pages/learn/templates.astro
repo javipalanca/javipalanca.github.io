@@ -1,0 +1,366 @@
+---
+import LearnLayout from '../../layouts/LearnLayout.astro';
+import StepPlayer from '../../components/learn/StepPlayer.astro';
+import Challenges from '../../components/learn/Challenges.astro';
+import type { Challenge } from '../../components/learn/Challenges.astro';
+import LiveCodeRunner from '../../components/LiveCodeRunner.astro';
+import type { TraceStep } from '../../components/LiveCodeRunner.astro';
+
+const slug = 'templates';
+const out = (text: string): TraceStep => ({ kind: 'print', text });
+
+const captions = [
+    'Without templates, every behaviour of an agent gets a copy of <strong>every</strong> message. Each one has to work out whether the message is for it.',
+    'A <strong>Template</strong> describes the messages a behaviour is interested in — for example, those labelled <code>topic = "order"</code>.',
+    'Attach it when you add the behaviour. From then on, only matching messages reach that behaviour\'s mailbox.',
+    'Give each behaviour its own template and the agent <strong>sorts its mail</strong> by itself: one behaviour per kind of message.',
+];
+
+const behaviours = [
+    { y: 60, label: 'Orders', steps: 'ln-s1 ln-s3' },
+    { y: 150, label: 'Chat', steps: 'ln-s1 ln-s4' },
+];
+
+const exampleCode = `import asyncio
+import spade
+from spade.agent import Agent
+from spade.behaviour import CyclicBehaviour, OneShotBehaviour
+from spade.message import Message
+from spade.template import Template
+
+
+class ShopAgent(Agent):
+    class Orders(CyclicBehaviour):
+        async def run(self):
+            msg = await self.receive(timeout=10)
+            if msg:
+                print("order:", msg.body)
+
+    class Chat(CyclicBehaviour):
+        async def run(self):
+            msg = await self.receive(timeout=10)
+            if msg:
+                print("chat:", msg.body)
+
+    async def setup(self):
+        orders = Template()
+        orders.set_metadata("topic", "order")
+        self.add_behaviour(self.Orders(), orders)
+
+        chat = Template()
+        chat.set_metadata("topic", "chat")
+        self.add_behaviour(self.Chat(), chat)
+
+
+class CustomerAgent(Agent):
+    class Talk(OneShotBehaviour):
+        async def run(self):
+            for topic, text in [("chat", "hi there"), ("order", "2 pizzas")]:
+                msg = Message(to="shop@localhost")
+                msg.set_metadata("topic", topic)
+                msg.body = text
+                await self.send(msg)
+
+    async def setup(self):
+        self.add_behaviour(self.Talk())
+
+
+async def main():
+    shop = ShopAgent("shop@localhost", "secret")
+    customer = CustomerAgent("customer@localhost", "secret")
+    await shop.start()
+    await customer.start()
+    await asyncio.sleep(1)
+    await customer.stop()
+    await shop.stop()
+
+
+if __name__ == "__main__":
+    spade.run(main(), embedded_xmpp_server=True)`;
+
+const exampleTrace: TraceStep[] = [
+    { kind: 'cmd', text: 'uv run shop.py' },
+    { kind: 'msg', dir: 'in', text: 'topic=chat · hi there' },
+    out('chat: hi there'),
+    { kind: 'msg', dir: 'in', text: 'topic=order · 2 pizzas' },
+    out('order: 2 pizzas'),
+    { kind: 'sys', text: 'each message reached one behaviour only' },
+];
+
+const shopHead = `import spade
+from spade.agent import Agent
+from spade.behaviour import CyclicBehaviour, OneShotBehaviour
+from spade.message import Message
+from spade.template import Template
+
+
+class ShopAgent(Agent):
+    class Orders(CyclicBehaviour):
+        async def run(self):
+            msg = await self.receive(timeout=0.5)
+            if msg:
+                print("order:", msg.body)
+            else:
+                await self.agent.stop()
+
+    class Chat(CyclicBehaviour):
+        async def run(self):
+            msg = await self.receive(timeout=0.5)
+            if msg:
+                print("chat:", msg.body)
+
+    async def setup(self):
+        orders = Template()
+        orders.set_metadata("topic", "order")
+        chat = Template()
+        chat.set_metadata("topic", "chat")
+
+`;
+const shopTail = `
+
+class CustomerAgent(Agent):
+    class Talk(OneShotBehaviour):
+        async def run(self):
+            for topic, text in [("chat", "hi there"), ("order", "2 pizzas")]:
+                msg = Message(to="shop@localhost")
+                msg.set_metadata("topic", topic)
+                msg.body = text
+                await self.send(msg)
+
+    async def setup(self):
+        self.add_behaviour(self.Talk())
+
+
+async def main():
+    shop = ShopAgent("shop@localhost", "secret")
+    customer = CustomerAgent("customer@localhost", "secret")
+    await shop.start()
+    await customer.start()
+    await spade.wait_until_finished(shop)
+
+
+if __name__ == "__main__":
+    spade.run(main(), embedded_xmpp_server=True)
+`;
+
+const chessHead = `import spade
+from spade.agent import Agent
+from spade.behaviour import OneShotBehaviour
+from spade.message import Message
+from spade.template import Template
+
+
+class PlayerAgent(Agent):
+    class Watch(OneShotBehaviour):
+        async def run(self):
+            msg = await self.receive(timeout=1)
+            if msg:
+                print("move:", msg.body)
+            else:
+                print("no move")
+            await self.agent.stop()
+
+    async def setup(self):
+        template = Template()
+`;
+const chessTail = `        self.add_behaviour(self.Watch(), template)
+
+
+class ServerAgent(Agent):
+    class Broadcast(OneShotBehaviour):
+        async def run(self):
+            for thread, move in [("game-2", "d4"), ("game-1", "e4"), ("game-2", "c5")]:
+                msg = Message(to="player@localhost")
+                msg.thread = thread
+                msg.body = move
+                await self.send(msg)
+
+    async def setup(self):
+        self.add_behaviour(self.Broadcast())
+
+
+async def main():
+    player = PlayerAgent("player@localhost", "secret")
+    server = ServerAgent("server@localhost", "secret")
+    await player.start()
+    await server.start()
+    await spade.wait_until_finished(player)
+
+
+if __name__ == "__main__":
+    spade.run(main(), embedded_xmpp_server=True)
+`;
+
+const challenges: Challenge[] = [
+    {
+        type: 'code',
+        id: 'attach',
+        prompt: 'This shop prints every message twice, once as an order and once as chat. The two templates are already built in <code>setup()</code>, but the behaviours are added without them. <strong>Attach each template to its behaviour.</strong>',
+        filename: 'shop.py',
+        command: 'uv run shop.py',
+        starter: shopHead + '        self.add_behaviour(self.Orders())\n        self.add_behaviour(self.Chat())\n' + shopTail,
+        solution: shopHead + '        self.add_behaviour(self.Orders(), orders)\n        self.add_behaviour(self.Chat(), chat)\n' + shopTail,
+        expected: ['chat: hi there', 'order: 2 pizzas'],
+        timeoutMs: 4000,
+        hint: 'add_behaviour() takes the template as its second argument: add_behaviour(behaviour, template).',
+    },
+    {
+        type: 'choice',
+        id: 'no-match',
+        prompt: 'A message arrives labelled <code>topic = "complaint"</code>. The agent has two behaviours, with templates for <code>"order"</code> and <code>"chat"</code>. What happens to the message?',
+        options: [
+            'Both behaviours receive it, just in case.',
+            'The first behaviour that was added receives it.',
+            'No behaviour receives it.',
+            'The agent stops with an error.',
+        ],
+        answer: 2,
+        explain: 'A message goes only to the behaviours whose template it matches. If it matches none, nobody receives it — SPADE just logs a warning saying that no behaviour matched. If you want a catch-all, add a behaviour without a template.',
+        hint: 'A template is a filter. What does a filter do with something that does not fit?',
+    },
+    {
+        type: 'code',
+        id: 'thread',
+        prompt: 'A server broadcasts moves from several chess games. This player should only see moves from the conversation whose <strong>thread</strong> is <code>game-1</code>, but the template is empty and lets everything through. Complete it.',
+        filename: 'player.py',
+        command: 'uv run player.py',
+        starter: chessHead + '        # Only messages from the thread "game-1" should get through\n' + chessTail,
+        solution: chessHead + '        template.thread = "game-1"\n' + chessTail,
+        expected: ['move: e4'],
+        hint: 'A template has the same fields as a message. Set the one called thread to the value you want to match.',
+    },
+];
+---
+
+<LearnLayout
+    slug={slug}
+    description="Filter the messages a SPADE behaviour receives with templates: match by metadata, thread or sender, attach a template to a behaviour and combine templates. With runnable Python challenges."
+>
+    <StepPlayer captions={captions}>
+        <svg class="ln-scene" viewBox="0 0 640 250" role="img" aria-label="Animation: a message reaching both behaviours of an agent, then a template letting each message reach only the behaviour it is meant for.">
+            <text class="ln-sc-note" x="515" y="38">the agent's behaviours</text>
+            {behaviours.map((b) => (
+                <g>
+                    <rect class="ln-sc-box" x="440" y={b.y} width="150" height="40" rx="12" />
+                    <text class="ln-sc-label" x="515" y={b.y + 25}>{b.label}</text>
+                    <g class={`ln-sv ${b.steps}`}>
+                        <rect class="ln-sc-box ln-sc-box-on" x="440" y={b.y} width="150" height="40" rx="12" />
+                        <text class="ln-sc-on-text" x="515" y={b.y + 25}>{b.label}</text>
+                    </g>
+                </g>
+            ))}
+
+            <!-- The incoming message -->
+            <g class="ln-sv ln-s1 ln-s3 ln-s4">
+                <rect class="ln-sc-box" x="30" y="109" width="150" height="32" rx="16" />
+            </g>
+            <text class="ln-sc-note ln-sv ln-s1 ln-s3" x="105" y="130">topic = "order"</text>
+            <text class="ln-sc-note ln-sv ln-s4" x="105" y="130">topic = "chat"</text>
+
+            <line class="ln-sc-link ln-sv ln-s1 ln-s3" x1="184" y1="120" x2="436" y2="82" />
+            <line class="ln-sc-link ln-sv ln-s1 ln-s4" x1="184" y1="130" x2="436" y2="168" />
+
+            <!-- The template -->
+            <g class="ln-sv ln-s2">
+                <rect class="ln-sc-box" x="110" y="74" width="290" height="96" rx="12" />
+                <text class="ln-sc-label" x="255" y="100">Template</text>
+                <text class="ln-sc-note" x="255" y="124">metadata: topic = "order"</text>
+                <text class="ln-sc-note" x="255" y="148">add_behaviour(Orders(), template)</text>
+            </g>
+
+            <text class="ln-sc-note ln-sv ln-s1" x="250" y="222">no templates: both behaviours get a copy</text>
+            <text class="ln-sc-note ln-sv ln-s3" x="250" y="222">matches the template of Orders only</text>
+            <text class="ln-sc-note ln-sv ln-s4" x="250" y="222">matches the template of Chat only</text>
+        </svg>
+    </StepPlayer>
+
+    <div class="ln-prose">
+        <p>
+            An agent rarely gets just one kind of message. A shop agent hears orders, questions and small
+            talk, all in the same inbox. You could receive everything in one behaviour and untangle it
+            with a long chain of <code>if</code>s — or you can let SPADE do the sorting with
+            <mark>templates</mark>.
+        </p>
+
+        <h2>A template is a filter</h2>
+        <p>
+            A <code>Template</code> looks like a message, because it has the same fields. You fill in only
+            the ones you care about, and it <em>matches</em> any message that has those same values. Fields
+            you leave empty match anything, so an empty template matches every message.
+        </p>
+        <div class="ln-table-wrap">
+            <table class="ln-table">
+                <thead>
+                    <tr><th>Field</th><th>Matches messages…</th></tr>
+                </thead>
+                <tbody>
+                    <tr><th>sender</th><td>from that address</td></tr>
+                    <tr><th>to</th><td>addressed to that address</td></tr>
+                    <tr><th>body</th><td>with exactly that text</td></tr>
+                    <tr><th>thread</th><td>that belong to that conversation</td></tr>
+                    <tr><th>metadata</th><td>that carry those labels, with those values</td></tr>
+                </tbody>
+            </table>
+        </div>
+
+        <h2>Labels: metadata</h2>
+        <p>
+            The most useful field to filter on is <mark>metadata</mark>: labels that travel with a message,
+            next to its body. Each label is a key and a value, both strings, and you choose them. The sender
+            writes <code>msg.set_metadata("topic", "order")</code>; a template with the same call matches it.
+        </p>
+        <p>
+            The template goes to <code>add_behaviour()</code> as a second argument. This shop has one
+            behaviour for each topic:
+        </p>
+    </div>
+
+    <LiveCodeRunner
+        filename="shop.py"
+        code={exampleCode}
+        runCommand="uv run shop.py"
+        agents={[
+            { id: 'shop', label: 'shop@localhost', icon: 'shop', color: '#10b981' },
+            { id: 'customer', label: 'customer@localhost', icon: 'person', color: '#2f6bff' },
+        ]}
+        trace={exampleTrace}
+    />
+
+    <div class="ln-prose">
+        <p>
+            Neither behaviour checks what it received. <code>Orders</code> can assume that every message it
+            gets is an order, because nothing else can reach its mailbox.
+        </p>
+
+        <h2>Who gets a message</h2>
+        <ul>
+            <li>
+                <strong>Every behaviour whose template matches</strong> gets its own copy. A behaviour added
+                without a template matches everything.
+            </li>
+            <li>
+                <strong>If no behaviour matches, nobody gets it.</strong> SPADE logs a warning and moves on.
+            </li>
+        </ul>
+
+        <div class="ln-callout">
+            <i class="bi bi-lightbulb"></i>
+            <p>
+                <strong>Key idea</strong>
+                Each behaviour has its own mailbox, and the template decides what goes into it. That is
+                what lets you write one small behaviour per kind of message instead of one big behaviour
+                that handles everything.
+            </p>
+        </div>
+
+        <h2>Combining templates</h2>
+        <p>
+            When one template is not enough, templates combine with operators, like conditions do:
+            <code>a &amp; b</code> matches messages that match both, <code>a | b</code> those that match
+            either, and <code>~a</code> those that do <em>not</em> match <code>a</code>. The result is a
+            template too, and goes to <code>add_behaviour()</code> in the same way.
+        </p>
+    </div>
+
+    <Challenges slug={slug} items={challenges} />
+</LearnLayout>

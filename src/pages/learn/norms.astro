@@ -1,0 +1,276 @@
+---
+import LearnLayout from '../../layouts/LearnLayout.astro';
+import StepPlayer from '../../components/learn/StepPlayer.astro';
+import Challenges from '../../components/learn/Challenges.astro';
+import type { Challenge } from '../../components/learn/Challenges.astro';
+import LiveCodeRunner from '../../components/LiveCodeRunner.astro';
+import type { TraceStep } from '../../components/LiveCodeRunner.astro';
+
+const slug = 'norms';
+const out = (text: string): TraceStep => ({ kind: 'print', text });
+
+const captions = [
+    'Autonomous agents sharing a space need rules, just as people do. In a multi-agent system those rules are called <strong>norms</strong>.',
+    'A norm is declared <strong>outside</strong> the agent\'s code: a name, a type such as <em>prohibition</em>, and a condition that says when it applies.',
+    'A normative agent does not just act. It asks to <strong>perform</strong> an action, and the norms in force are checked first.',
+    'Allowed: the action runs. Forbidden: it is skipped — and the norm can carry a reward for complying or a penalty for breaking it.',
+];
+
+const imports = `import spade
+from spade.agent import Agent
+from spade.behaviour import OneShotBehaviour
+from spade_norms.actions.normative_action import NormativeAction
+from spade_norms.engines.norm_engine import NormativeEngine
+from spade_norms.norms.norm import Norm
+from spade_norms.norms.norm_enums import NormativeActionStatus, NormType
+from spade_norms.spade_norms import NormativeMixin
+
+`;
+
+const fly = `
+async def fly(agent):
+    print("flying with battery at", agent.battery)
+
+`;
+
+const condition = (body: string) => `
+def low_battery(agent):
+${body}
+`;
+
+const CONDITION_BODY = `    if agent.battery < 30:
+        return NormativeActionStatus.FORBIDDEN
+    return NormativeActionStatus.ALLOWED
+`;
+
+const drone = (actLine: string, report = true) => `
+class DroneAgent(NormativeMixin, Agent):
+    class Patrol(OneShotBehaviour):
+        async def run(self):
+            for level in [80, 50, 20]:
+                self.agent.battery = level
+${actLine}${report ? '                if not done:\n                    print("grounded with battery at", level)\n' : ''}            await self.agent.stop()
+
+    async def setup(self):
+        self.battery = 100
+        self.add_behaviour(self.Patrol())
+
+`;
+
+const PERFORM = '                done, _, _ = await self.agent.normative.perform("fly")\n';
+
+const main = `
+async def main():
+    norm = Norm("no-flying-on-low-battery", NormType.PROHIBITION, low_battery)
+    engine = NormativeEngine(norm=norm)
+
+    drone = DroneAgent("drone@localhost", "secret")
+    drone.normative.set_normative_engine(engine)
+    drone.normative.add_action(NormativeAction("fly", fly))
+
+    await drone.start()
+    await spade.wait_until_finished(drone)
+
+
+if __name__ == "__main__":
+    spade.run(main(), embedded_xmpp_server=True)
+`;
+
+const exampleCode = (imports + fly + condition(CONDITION_BODY) + drone(PERFORM) + main).trimEnd();
+
+const exampleTrace: TraceStep[] = [
+    { kind: 'cmd', text: 'uv run drone.py' },
+    { kind: 'sys', text: 'perform("fly") · norm says ALLOWED' },
+    out('flying with battery at 80'),
+    out('flying with battery at 50'),
+    { kind: 'sys', text: 'perform("fly") · norm says FORBIDDEN' },
+    out('grounded with battery at 20'),
+];
+
+const challenges: Challenge[] = [
+    {
+        type: 'code',
+        id: 'perform',
+        prompt: 'The norm against flying on a low battery is in force, and this drone flies at 20% anyway: its behaviour calls <code>fly()</code> directly, so no norm is ever consulted. Make it go through the norms, with <code>self.agent.normative.perform("fly")</code>.',
+        filename: 'drone.py',
+        command: 'uv run drone.py',
+        starter: imports + fly + condition(CONDITION_BODY) + drone('                await fly(self.agent)\n', false) + main,
+        solution: imports + fly + condition(CONDITION_BODY) + drone('                await self.agent.normative.perform("fly")\n', false) + main,
+        expected: ['flying with battery at 80', 'flying with battery at 50'],
+        checks: [
+            {
+                pattern: String.raw`normative\.perform\(\s*["']fly["']\s*\)`,
+                message: 'Ask for the action by name: await self.agent.normative.perform("fly").',
+            },
+        ],
+        hint: 'Replace the direct call with: await self.agent.normative.perform("fly"). The action was registered under that name in main().',
+    },
+    {
+        type: 'choice',
+        id: 'why',
+        prompt: 'The same rule could be an <code>if</code> inside the drone\'s behaviour. What do you gain by declaring it as a norm?',
+        options: [
+            'Nothing: a norm is only a longer way to write an <code>if</code>.',
+            'The rule lives outside the agent\'s code: it can be shared by many agents, inspected, and added or removed while the system runs.',
+            'Norms run faster than conditions.',
+            'A norm makes it physically impossible for any agent to break the rule.',
+        ],
+        answer: 1,
+        explain: 'A norm separates <em>what the society requires</em> from <em>how each agent behaves</em>. One engine can regulate a whole fleet, the rules can change at run time without touching any agent, and an agent can even reason about whether to comply — a norm can carry a penalty precisely because breaking it is possible.',
+        hint: 'Imagine fifty different kinds of drone, and a rule that changes next month.',
+    },
+    {
+        type: 'code',
+        id: 'condition',
+        prompt: 'A norm is in place, but its condition allows everything, so the drone flies with 20% of battery. Write the condition: <strong>forbidden</strong> when the battery is below 30, allowed otherwise.',
+        filename: 'drone.py',
+        command: 'uv run drone.py',
+        starter: imports + fly + condition('    return NormativeActionStatus.ALLOWED\n') + drone(PERFORM) + main,
+        solution: imports + fly + condition(CONDITION_BODY) + drone(PERFORM) + main,
+        expected: ['flying with battery at 80', 'flying with battery at 50', 'grounded with battery at 20'],
+        hint: 'The function receives the agent. If agent.battery < 30, return NormativeActionStatus.FORBIDDEN; otherwise return NormativeActionStatus.ALLOWED.',
+    },
+];
+---
+
+<LearnLayout
+    slug={slug}
+    description="Normative agents in SPADE with the spade_norms plugin: declare norms, register actions and let an agent check the rules before it acts. With runnable Python challenges."
+>
+    <StepPlayer captions={captions}>
+        <svg class="ln-scene" viewBox="0 0 640 250" role="img" aria-label="Animation: agents sharing a space, a norm declared outside them, an agent asking to perform an action, and the norm allowing or forbidding it.">
+            <g class="ln-sc-agent" transform="translate(100 135)" style="--c:#ec4899">
+                <circle r="30" /><text class="ln-sc-glyph" y="11">♠</text><text class="ln-sc-label" y="52">drone</text>
+            </g>
+
+            <g class="ln-sv ln-s1">
+                <g class="ln-sc-agent" transform="translate(300 80)"><circle r="22" /><text class="ln-sc-glyph l26-small" y="8">♠</text></g>
+                <g class="ln-sc-agent" transform="translate(420 170)" style="--c:#10b981"><circle r="22" /><text class="ln-sc-glyph l26-small" y="8">♠</text></g>
+                <g class="ln-sc-agent" transform="translate(540 100)" style="--c:#f59e0b"><circle r="22" /><text class="ln-sc-glyph l26-small" y="8">♠</text></g>
+                <text class="ln-sc-note" x="420" y="232">one airspace, many agents</text>
+            </g>
+
+            <g class="ln-sv ln-s2 ln-s3 ln-s4">
+                <rect class="ln-sc-box" x="330" y="30" width="270" height="76" rx="12" />
+                <text class="ln-sc-label" x="465" y="56">Norm · PROHIBITION</text>
+                <text class="ln-sc-note" x="465" y="78">no flying when</text>
+                <text class="ln-sc-note" x="465" y="94">battery &lt; 30</text>
+            </g>
+            <text class="ln-sc-note ln-sv ln-s2" x="465" y="130">declared outside the agent</text>
+
+            <g class="ln-sv ln-s3 ln-s4">
+                <line class="ln-sc-link" x1="134" y1="135" x2="326" y2="135" />
+                <rect class="ln-sc-box ln-sc-box-on" x="330" y="118" width="170" height="34" rx="17" />
+                <text class="ln-sc-on-text" x="415" y="140">perform("fly")</text>
+            </g>
+            <text class="ln-sc-note ln-sv ln-s3" x="415" y="176">the norms are checked first</text>
+
+            <g class="ln-sv ln-s4">
+                <text class="l26-yes" x="350" y="190">battery 80 → ALLOWED → flies</text>
+                <text class="l26-no" x="350" y="214">battery 20 → FORBIDDEN → skipped</text>
+            </g>
+        </svg>
+    </StepPlayer>
+
+    <div class="ln-prose">
+        <p>
+            Autonomy is the point of an agent, and also the problem. Put many autonomous agents in the same
+            space — drones in an airspace, bidders in a market — and each one doing what is best for itself
+            can make things worse for all. Human societies answer that with rules that everybody knows.
+            Multi-agent systems do the same, and call them <mark>norms</mark>.
+        </p>
+
+        <h2>Three things to declare</h2>
+        <div class="ln-table-wrap">
+            <table class="ln-table">
+                <thead>
+                    <tr><th>Piece</th><th>What it is</th></tr>
+                </thead>
+                <tbody>
+                    <tr><th>NormativeAction</th><td>something an agent can do, with a name: <code>"fly"</code> and the function that does it</td></tr>
+                    <tr><th>Norm</th><td>a rule: a name, a type, and a condition function that looks at the agent and answers <em>allowed</em> or <em>forbidden</em></td></tr>
+                    <tr><th>NormativeEngine</th><td>the set of norms in force</td></tr>
+                </tbody>
+            </table>
+        </div>
+        <p>
+            The agent itself inherits from <code>NormativeMixin</code>, which gives it
+            <code>self.normative</code>. And instead of calling the function, its behaviour asks:
+            <code>await self.agent.normative.perform("fly")</code>.
+        </p>
+    </div>
+
+    <LiveCodeRunner
+        filename="drone.py"
+        code={exampleCode}
+        runCommand="uv run drone.py"
+        agents={[{ id: 'drone', label: 'drone@localhost', icon: 'airplane', color: '#ec4899' }]}
+        trace={exampleTrace}
+    />
+
+    <div class="ln-prose">
+        <h2>What perform() returns</h2>
+        <p>
+            <code>perform()</code> gives back three values. The first says whether the action was actually
+            done, which is how the drone knows that it stayed on the ground. The second is whatever the
+            action returned, and the third collects the results of rewards and penalties.
+        </p>
+
+        <h2>Why not just an if?</h2>
+        <p>
+            Look at where the rule is. Not in <code>DroneAgent</code>, and not in <code>fly()</code>: it is
+            created in <code>main()</code> and handed to the agent. That separation is the whole idea.
+        </p>
+        <ul>
+            <li><strong>One engine can govern many agents</strong>, of different kinds, written by different people.</li>
+            <li>
+                <strong>Norms can change while the system runs</strong>: <code>engine.add_norm()</code> and
+                <code>engine.remove_norm()</code> take effect at the next <code>perform()</code>.
+            </li>
+            <li>
+                <strong>Norms can target roles.</strong> A norm created with <code>roles=[...]</code> only
+                applies to agents that have one of those roles.
+            </li>
+        </ul>
+
+        <h2>Rewards and penalties</h2>
+        <p>
+            A norm can carry two more functions, <code>reward_cb</code> and <code>penalty_cb</code>. By
+            default an agent simply obeys. But the decision belongs to a replaceable reasoning engine, so
+            you can build agents that weigh a penalty against a benefit and sometimes break a rule — which
+            is how norms differ from walls.
+        </p>
+
+        <div class="ln-callout">
+            <i class="bi bi-lightbulb"></i>
+            <p>
+                <strong>Key idea</strong>
+                A guardrail protects one agent from its model. A norm regulates a society of agents.
+                Both exist because autonomy needs limits that do not depend on good intentions.
+            </p>
+        </div>
+    </div>
+
+    <Challenges slug={slug} items={challenges} />
+</LearnLayout>
+
+<style is:global>
+    .ln-scene text.l26-small {
+        font-size: 22px;
+    }
+
+    .ln-scene text.l26-yes,
+    .ln-scene text.l26-no {
+        text-anchor: start;
+        font-size: 13px;
+        font-weight: 700;
+    }
+
+    .ln-scene text.l26-yes {
+        fill: var(--ln-ok);
+    }
+
+    .ln-scene text.l26-no {
+        fill: var(--ln-bad);
+    }
+</style>

@@ -58,7 +58,7 @@ import Breadcrumb from '../../components/Breadcrumb.astro';
                             Built with enterprise requirements in mind, SpadeLLM supports multiple LLM providers (OpenAI, Ollama, LM Studio), 
                             Model Context Protocol (MCP) integration for both local and HTTP streaming servers, advanced memory management, 
                             human-in-the-loop workflows, and comprehensive guardrails for safe AI deployment. 
-                            Compatible with Python 3.10-3.12 and SPADE 3.3.0+.
+                            Compatible with Python 3.11-3.14 and SPADE 4.2+.
                         </p>
                     </div>
                 </div>
@@ -363,24 +363,31 @@ import Breadcrumb from '../../components/Breadcrumb.astro';
                         <div class="text-center mt-4">
                             <div class="mt-4 p-4 rounded" style="background: linear-gradient(135deg, #f8f9fa 0%, #e9ecef 100%); border-left: 4px solid var(--primary-color);">
                                 <h5 class="mb-3">Quick Start Example</h5>
-                                <pre class="mb-3" style="background: #2d3748; color: #e2e8f0; padding: 1rem; border-radius: 8px; overflow-x: auto; text-align: left;"><code>from spade_llm import LLMAgent, LLMProvider
+                                <pre class="mb-3" style="background: #2d3748; color: #e2e8f0; padding: 1rem; border-radius: 8px; overflow-x: auto; text-align: left;"><code>import spade
+from spade_llm import ChatAgent, LLMAgent, LLMProvider
 
 async def main():
-    # Configure provider
-    provider = LLMProvider.create_openai(
-        api_key="your-api-key",
-        model="gpt-4.1-mini"
-    )
-    
+    # Configure the model (any LiteLLM model name)
+    provider = LLMProvider(model="gpt-5-nano", api_key="your-api-key")
+
     # Create intelligent agent
-    agent = LLMAgent(
-        jid="assistant@example.com",
+    assistant = LLMAgent(
+        jid="assistant@localhost",
         password="password",
         provider=provider,
-        system_prompt="You are a helpful assistant"
+        system_prompt="You are a helpful assistant",
     )
-    
-    await agent.start()</code></pre>
+    user = ChatAgent("user@localhost", "password", target_agent_jid="assistant@localhost")
+
+    await assistant.start()
+    await user.start()
+    await user.ask("Hi! What is SPADE?")   # prints the answer
+
+    await user.stop()
+    await assistant.stop()
+
+if __name__ == "__main__":
+    spade.run(main(), embedded_xmpp_server=True)</code></pre>
                             </div>
                             
                             <h5 class="mt-4">Ready to build intelligent multi-agent systems?</h5>

@@ -1,0 +1,336 @@
+---
+import LearnLayout from '../../layouts/LearnLayout.astro';
+import StepPlayer from '../../components/learn/StepPlayer.astro';
+import Challenges from '../../components/learn/Challenges.astro';
+import type { Challenge } from '../../components/learn/Challenges.astro';
+import LiveCodeRunner from '../../components/LiveCodeRunner.astro';
+import type { TraceStep } from '../../components/LiveCodeRunner.astro';
+
+const slug = 'web-testing-debugging';
+const out = (text: string): TraceStep => ({ kind: 'print', text });
+
+const captions = [
+    'A multi-agent system fails quietly. A message that nobody receives raises no error: the program just… does less than it should.',
+    '<strong>Look inside.</strong> Every agent can serve a web page that shows its behaviours, its contacts and the messages it has exchanged.',
+    '<strong>Listen.</strong> SPADE logs what it does. Turning the log up shows each message that matched no behaviour.',
+    '<strong>Test.</strong> An agent is tested the way it is used: another agent sends it a message and checks the reply.',
+];
+
+const tools = [
+    { x: 110, label: 'web interface', note: 'see the state', steps: 'ln-s2' },
+    { x: 320, label: 'logging', note: 'see the events', steps: 'ln-s3' },
+    { x: 530, label: 'tests', note: 'check the behaviour', steps: 'ln-s4' },
+];
+
+const webSnippet = `agent = MyAgent("alice@localhost", "secret")
+await agent.start()
+agent.web.start(hostname="127.0.0.1", port=10000)
+# now open http://127.0.0.1:10000/spade in a browser`;
+
+const logSnippet = `import logging
+
+logging.basicConfig(level=logging.DEBUG)`;
+
+const imports = `import spade
+from spade.agent import Agent
+from spade.behaviour import CyclicBehaviour, OneShotBehaviour
+from spade.message import Message
+
+`;
+
+const echo = (replyLines: string) => `
+class EchoAgent(Agent):
+    """The agent under test: it should answer every message with the same text."""
+
+    class Echo(CyclicBehaviour):
+        async def run(self):
+            msg = await self.receive(timeout=10)
+            if msg:
+${replyLines}                await self.send(reply)
+
+    async def setup(self):
+        self.add_behaviour(self.Echo())
+
+`;
+
+const GOOD_REPLY = '                reply = msg.make_reply()\n';
+
+const tester = `
+class TesterAgent(Agent):
+    """The test: send a message, wait for the answer, compare."""
+
+    class Check(OneShotBehaviour):
+        async def run(self):
+            msg = Message(to="echo@localhost")
+            msg.body = "ping"
+            await self.send(msg)
+
+            reply = await self.receive(timeout=1)
+            if reply is None:
+                self.exit_code = "FAIL: no reply"
+            elif reply.body != "ping":
+                self.exit_code = "FAIL: expected ping, got " + reply.body
+            else:
+                self.exit_code = "PASS"
+
+    async def setup(self):
+        self.check = self.Check()
+        self.add_behaviour(self.check)
+
+
+async def main():
+    echo = EchoAgent("echo@localhost", "secret")
+    tester = TesterAgent("tester@localhost", "secret")
+    await echo.start()
+    await tester.start()
+
+    await tester.check.join()
+    print(tester.check.exit_code)
+
+    await tester.stop()
+    await echo.stop()
+
+
+if __name__ == "__main__":
+    spade.run(main(), embedded_xmpp_server=True)
+`;
+
+const exampleCode = (imports + echo(GOOD_REPLY) + tester).trimEnd();
+
+const exampleTrace: TraceStep[] = [
+    { kind: 'cmd', text: 'uv run test_echo.py' },
+    { kind: 'msg', dir: 'out', text: 'ping' },
+    { kind: 'msg', dir: 'in', text: 'ping' },
+    { kind: 'sys', text: 'Check finished · join() returns' },
+    out('PASS'),
+];
+
+const counterHead = `import spade
+from spade.agent import Agent
+from spade.behaviour import CyclicBehaviour
+
+
+class CounterAgent(Agent):
+    class Count(CyclicBehaviour):
+        async def run(self):
+`;
+const counterTail = `            print("count", self.agent.counter)
+            if self.agent.counter == 3:
+                await self.agent.stop()
+
+    async def setup(self):
+        self.counter = 0
+        self.add_behaviour(self.Count())
+
+
+async def main():
+    agent = CounterAgent("counter@localhost", "secret")
+    await agent.start()
+    await spade.wait_until_finished(agent)
+
+
+if __name__ == "__main__":
+    spade.run(main(), embedded_xmpp_server=True)
+`;
+
+const scriptedSnippet = `from spade_llm import LLMAgent, ScriptedProvider, tool, tool_call
+
+
+@tool
+def get_weather(city: str) -> str:
+    """Get the weather in a city."""
+    return f"Sunny in {city}"
+
+
+provider = ScriptedProvider([
+    tool_call("get_weather", city="Valencia"),   # 1st call: ask for the tool
+    "It is sunny in Valencia.",                  # 2nd call: the answer
+])
+assistant = LLMAgent("assistant@localhost", "secret", provider=provider, tools=[get_weather])`;
+
+const challenges: Challenge[] = [
+    {
+        type: 'code',
+        id: 'traceback',
+        prompt: 'This agent should count to three and stop. Instead it prints an error and then hangs until it is cut off. <strong>Read the traceback</strong>: it names the line and the mistake. Fix it.',
+        filename: 'counter.py',
+        command: 'uv run counter.py',
+        starter: counterHead + '            self.agent.conter += 1\n' + counterTail,
+        solution: counterHead + '            self.agent.counter += 1\n' + counterTail,
+        expected: ['count 1', 'count 2', 'count 3'],
+        timeoutMs: 4000,
+        hint: 'The last line of the traceback says which attribute does not exist, and suggests what you meant. Compare it with the name used in setup().',
+    },
+    {
+        type: 'choice',
+        id: 'silent',
+        prompt: 'In the challenge you just solved, the error was printed, but the program did not end: it hung. Why?',
+        options: [
+            'Python does not stop on errors inside coroutines.',
+            'An error in a behaviour ends that behaviour, not the agent — and <code>main()</code> was waiting for the agent to stop.',
+            'The XMPP server kept the connection open.',
+            'The agent restarted the behaviour again and again.',
+        ],
+        answer: 1,
+        explain: 'SPADE isolates failures: one behaviour dying does not take down the agent or its other behaviours. That is robust, and it is also why a broken agent can look alive. When a system stalls, the first question is: which behaviour is no longer running? The web interface answers it at a glance.',
+        hint: 'Remember the lesson on behaviours: what is the relation between a behaviour ending and its agent stopping?',
+    },
+    {
+        type: 'code',
+        id: 'test',
+        prompt: 'Here is an agent with a test, and the test says <code>FAIL: no reply</code>. The test is right: the echo agent builds its answer by hand and sends it to the wrong address. Fix <strong>the agent</strong> until the test prints <code>PASS</code>.',
+        filename: 'test_echo.py',
+        command: 'uv run test_echo.py',
+        starter: imports + echo('                reply = Message(to=str(msg.to))\n                reply.body = msg.body\n') + tester,
+        solution: imports + echo(GOOD_REPLY) + tester,
+        expected: ['PASS'],
+        hint: 'msg.to is the echo agent itself, so it is writing to itself. The reply should go to the sender: msg.make_reply() builds exactly that, with the body already copied.',
+    },
+];
+---
+
+<LearnLayout
+    slug={slug}
+    description="Inspect, debug and test SPADE agents: the web interface of an agent, logging, reading tracebacks from behaviours and testing an agent with another agent."
+>
+    <StepPlayer captions={captions}>
+        <svg class="ln-scene" viewBox="0 0 640 250" role="img" aria-label="Animation: a message lost without any error, and three tools to find problems: the web interface, logging and tests.">
+            <g class="ln-sv ln-s1">
+                <g class="ln-sc-agent" transform="translate(140 125)"><circle r="28" /><text class="ln-sc-glyph" y="11">♠</text></g>
+                <g class="ln-sc-agent" transform="translate(500 125)" style="--c:#14b8a6"><circle r="28" /><text class="ln-sc-glyph" y="11">♠</text></g>
+                <line class="ln-sc-link" x1="172" y1="125" x2="330" y2="125" />
+                <circle class="ln-sc-packet" cx="340" cy="125" r="7" />
+                <text class="l28-lost" x="340" y="100">?</text>
+                <text class="ln-sc-note" x="320" y="210">no error · no answer · no clue</text>
+            </g>
+
+            <g class="ln-sv ln-s2 ln-s3 ln-s4">
+                {tools.map((t) => (
+                    <g>
+                        <rect class="ln-sc-box" x={t.x - 90} y="86" width="180" height="78" rx="14" />
+                        <text class="ln-sc-label" x={t.x} y="118">{t.label}</text>
+                        <text class="ln-sc-note" x={t.x} y="142">{t.note}</text>
+                        <g class={`ln-sv ${t.steps}`}>
+                            <rect class="l28-on" x={t.x - 90} y="86" width="180" height="78" rx="14" />
+                        </g>
+                    </g>
+                ))}
+            </g>
+            <text class="ln-sc-note ln-sv ln-s2" x="320" y="210">agent.web.start(port=10000) → http://127.0.0.1:10000/spade</text>
+            <text class="ln-sc-note ln-sv ln-s3" x="320" y="210">logging.basicConfig(level=logging.DEBUG)</text>
+            <text class="ln-sc-note ln-sv ln-s4" x="320" y="210">an agent that sends, waits and compares</text>
+        </svg>
+    </StepPlayer>
+
+    <div class="ln-prose">
+        <p>
+            A normal program that goes wrong usually tells you: it raises an exception and stops. A
+            multi-agent system is more discreet. A message is sent to a misspelt address, or labelled with
+            the wrong performative, and <em>nothing happens</em>. No error — just an agent waiting for
+            something that will never arrive. Knowing how to look inside a running system is what separates
+            a demo from something you can maintain.
+        </p>
+
+        <h2>The web interface</h2>
+        <p>
+            Every SPADE agent carries a small web application, which you switch on with one line after the
+            agent has started:
+        </p>
+        <pre class="ln-code">{webSnippet}</pre>
+        <p>
+            The page shows the agent's behaviours and whether each one is still running, its contacts and
+            their presence, and the messages it has sent and received. You can even send it a message or
+            stop a behaviour from there. Give each agent its own port.
+        </p>
+
+        <h2>Logging</h2>
+        <p>
+            SPADE uses Python's standard <code>logging</code> module. At the default level you see little;
+            at <code>DEBUG</code> you see each message that arrives — and a warning for every message that
+            <strong>matched no behaviour</strong>, which is the most common cause of silence.
+        </p>
+        <pre class="ln-code">{logSnippet}</pre>
+
+        <h2>Errors inside behaviours</h2>
+        <p>
+            When a behaviour raises an exception, SPADE prints the traceback and ends that behaviour. The
+            agent, and its other behaviours, carry on. The exception is also kept as the behaviour's
+            <code>exit_code</code>, so other code can find out what happened.
+        </p>
+
+        <h2>Testing an agent</h2>
+        <p>
+            An agent's interface is its messages, so that is where you test it. Write a second agent that
+            plays the other side of the conversation: it sends, waits with a timeout, compares, and leaves
+            the verdict in <code>exit_code</code>.
+        </p>
+    </div>
+
+    <LiveCodeRunner
+        filename="test_echo.py"
+        code={exampleCode}
+        runCommand="uv run test_echo.py"
+        agents={[
+            { id: 'tester', label: 'tester@localhost', icon: 'clipboard-check', color: '#2f6bff' },
+            { id: 'echo', label: 'echo@localhost', icon: 'arrow-repeat', color: '#14b8a6' },
+        ]}
+        trace={exampleTrace}
+    />
+
+    <div class="ln-prose">
+        <p>
+            Everything in this test comes from earlier lessons: request–reply, a timeout,
+            <code>join()</code> and <code>exit_code</code>. Wrapped in a function, it becomes a test for
+            <code>pytest</code>, and because it carries its own embedded server it runs anywhere with a
+            single command.
+        </p>
+
+        <div class="ln-callout">
+            <i class="bi bi-lightbulb"></i>
+            <p>
+                <strong>Key idea</strong>
+                Test agents from the outside, through messages. Such a test keeps working when you rewrite
+                the inside of the agent — from behaviours to a BDI program or to a language model.
+            </p>
+        </div>
+
+        <div class="ln-callout" style="--c: #f59e0b">
+            <i class="bi bi-exclamation-triangle"></i>
+            <p>
+                <strong>Watch out</strong>
+                A test that waits for a message must always have a timeout, and must say clearly which
+                case it hit: the wrong answer, or no answer at all. They point to very different bugs.
+            </p>
+        </div>
+
+        <h2>Testing LLM agents without a model</h2>
+        <p>
+            A test that calls a real language model is slow, costs money and gives a different answer every
+            time. SPADE-LLM has a stand-in for that: <code>ScriptedProvider</code> answers from a list that
+            you write, in order — plain text for an answer, <code>tool_call()</code> for a request to run a
+            tool. The agent, its tools, its guardrails and its messages are all real; only the model is
+            scripted:
+        </p>
+        <pre class="ln-code">{scriptedSnippet}</pre>
+        <p>
+            Then you check what the agent did: the answer the user got, what the tool received, or the
+            prompts that the model was shown, which the provider keeps in <code>provider.calls</code>.
+        </p>
+    </div>
+
+    <Challenges slug={slug} items={challenges} />
+</LearnLayout>
+
+<style is:global>
+    .l28-on {
+        fill: none;
+        stroke: #14b8a6;
+        stroke-width: 3;
+    }
+
+    .ln-scene text.l28-lost {
+        fill: var(--ln-bad);
+        font-size: 26px;
+        font-weight: 700;
+    }
+</style>

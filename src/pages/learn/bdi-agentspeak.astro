@@ -1,0 +1,274 @@
+---
+import LearnLayout from '../../layouts/LearnLayout.astro';
+import StepPlayer from '../../components/learn/StepPlayer.astro';
+import Challenges from '../../components/learn/Challenges.astro';
+import type { Challenge } from '../../components/learn/Challenges.astro';
+import LiveCodeRunner from '../../components/LiveCodeRunner.astro';
+import type { TraceStep } from '../../components/LiveCodeRunner.astro';
+
+const slug = 'bdi-agentspeak';
+const out = (text: string): TraceStep => ({ kind: 'print', text });
+
+const captions = [
+    'A BDI agent is described by what it <strong>believes</strong>: facts about the world, such as <code>temperature(20)</code>.',
+    '…by what it <strong>wants</strong>: goals to achieve, written with an exclamation mark, such as <code>!check</code>.',
+    '…and by <strong>plans</strong>: recipes that say <em>when this happens, and this is true, do that</em>.',
+    'The agent runs a cycle: something happens, it picks a plan that applies <strong>right now</strong>, and executes it — which may change beliefs and create new goals.',
+];
+
+const parts = [
+    { x: 110, label: 'beliefs', sample: 'temperature(20).', steps: 'ln-s1' },
+    { x: 320, label: 'goals', sample: '!check.', steps: 'ln-s2' },
+    { x: 530, label: 'plans', sample: '+!check : … <- …', steps: 'ln-s3' },
+];
+
+const wrap = (jid: string, file: string, program: string, body: string) => `import asyncio
+import spade
+from spade_bdi.bdi import BDIAgent
+
+PROGRAM = """
+${program}"""
+
+
+async def main():
+    with open("${file}", "w") as file:
+        file.write(PROGRAM)
+
+    agent = BDIAgent("${jid}", "secret", "${file}")
+    await agent.start()
+${body}    await agent.stop()
+
+
+if __name__ == "__main__":
+    spade.run(main(), embedded_xmpp_server=True)
+`;
+
+const thermostat = `temperature(20).
+
+!check.
+
++!check : temperature(T) & T > 25
+    <- .print("Too hot:", T);
+       !cool.
+
++!check : temperature(T)
+    <- .print("Comfortable:", T).
+
++temperature(T) : T > 25
+    <- .print("It got hot:", T);
+       !cool.
+
++!cool
+    <- .print("Fan on").
+`;
+
+const exampleCode = wrap(
+    'thermostat@localhost',
+    'thermostat.asl',
+    thermostat,
+    `    await asyncio.sleep(1)
+
+    agent.bdi.set_belief("temperature", 30)
+    await asyncio.sleep(1)
+`,
+).trimEnd();
+
+const exampleTrace: TraceStep[] = [
+    { kind: 'cmd', text: 'uv run thermostat.py' },
+    { kind: 'sys', text: 'goal !check · belief temperature(20)' },
+    out('thermostat@localhost Comfortable: 20'),
+    { kind: 'sys', text: 'Python: set_belief("temperature", 30)' },
+    out('thermostat@localhost It got hot: 30'),
+    out('thermostat@localhost Fan on'),
+];
+
+const anatomy = `+!check : temperature(T) & T > 25 <- .print("Too hot:", T); !cool.
+^^^^^^^   ^^^^^^^^^^^^^^^^^^^^^^^    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+trigger   context                    body`;
+
+const greeter = (plan: string) =>
+    wrap('greeter@localhost', 'greeter.asl', `!greet.\n\n${plan}`, '    await asyncio.sleep(0.3)\n');
+
+const beliefProgram = (line: string) =>
+    wrap(
+        'thermostat@localhost',
+        'thermostat.asl',
+        thermostat,
+        `    await asyncio.sleep(0.3)
+
+${line}    await asyncio.sleep(0.3)
+`,
+    );
+
+const challenges: Challenge[] = [
+    {
+        type: 'code',
+        id: 'plan',
+        prompt: 'This agent has a goal, <code>!greet</code>, and no idea how to achieve it: run it and read the error. Write a <strong>plan</strong> for that goal that prints <code>Hello</code>.',
+        filename: 'greeter.py',
+        command: 'uv run greeter.py',
+        starter: greeter('// Write a plan for the goal !greet here\n'),
+        solution: greeter('+!greet\n    <- .print("Hello").\n'),
+        expected: ['greeter@localhost Hello'],
+        hint: 'A plan for a goal starts with +! and the name of the goal, then <- and the body, and ends with a full stop: +!greet <- .print("Hello").',
+    },
+    {
+        type: 'choice',
+        id: 'context',
+        prompt: 'The thermostat has two plans for <code>+!check</code>. The first has the context <code>temperature(T) &amp; T &gt; 25</code>; the second, <code>temperature(T)</code>. The agent believes <code>temperature(20)</code>. Which plan runs?',
+        options: [
+            'The first, because it is written first.',
+            'Both, one after the other.',
+            'The second: the context of the first is false, so that plan does not apply.',
+            'Neither, because 20 is not greater than 25.',
+        ],
+        answer: 2,
+        explain: 'For each event, the agent goes through the plans with a matching trigger, in order, and runs the first one whose context is true given its current beliefs. With <code>temperature(20)</code>, <code>T &gt; 25</code> fails, so the first plan is skipped and the second applies.',
+        hint: 'A context is a condition on the agent\'s beliefs. Work out each one with T = 20.',
+    },
+    {
+        type: 'code',
+        id: 'belief',
+        prompt: 'The thermostat reports a comfortable 20 degrees and then nothing more, because nothing changes. From Python, tell the agent that the temperature is now <strong>30</strong>, and watch its plan for new temperatures react.',
+        filename: 'thermostat.py',
+        command: 'uv run thermostat.py',
+        starter: beliefProgram('    # Change the agent\'s belief: the temperature is now 30\n'),
+        solution: beliefProgram('    agent.bdi.set_belief("temperature", 30)\n'),
+        expected: ['thermostat@localhost Comfortable: 20', 'thermostat@localhost It got hot: 30', 'thermostat@localhost Fan on'],
+        hint: 'agent.bdi.set_belief(name, value) replaces the belief with that name: agent.bdi.set_belief("temperature", 30).',
+    },
+];
+---
+
+<LearnLayout
+    slug={slug}
+    description="BDI agents in SPADE with the spade_bdi plugin: beliefs, goals and plans written in AgentSpeak, and how Python code changes an agent's beliefs. With runnable challenges."
+>
+    <StepPlayer captions={captions}>
+        <svg class="ln-scene" viewBox="0 0 640 250" role="img" aria-label="Animation: the three ingredients of a BDI agent — beliefs, goals and plans — and the reasoning cycle that connects them.">
+            {parts.map((p) => (
+                <g>
+                    <rect class="ln-sc-box" x={p.x - 90} y="52" width="180" height="76" rx="14" />
+                    <text class="ln-sc-label" x={p.x} y="80">{p.label}</text>
+                    <text class="ln-sc-note" x={p.x} y="106">{p.sample}</text>
+                    <g class={`ln-sv ${p.steps} ln-s4`}>
+                        <rect class="l24-on" x={p.x - 90} y="52" width="180" height="76" rx="14" />
+                    </g>
+                </g>
+            ))}
+
+            <text class="ln-sc-note ln-sv ln-s1" x="320" y="180">what the agent takes to be true</text>
+            <text class="ln-sc-note ln-sv ln-s2" x="320" y="180">what the agent is trying to bring about</text>
+            <text class="ln-sc-note ln-sv ln-s3" x="320" y="180">trigger : context &lt;- body</text>
+
+            <g class="ln-sv ln-s4">
+                <path class="ln-sc-link" d="M110 136 C 110 200, 530 200, 530 136" />
+                <rect class="ln-sc-box ln-sc-box-on" x="210" y="170" width="220" height="34" rx="17" />
+                <text class="ln-sc-on-text" x="320" y="192">event → plan → action</text>
+            </g>
+        </svg>
+    </StepPlayer>
+
+    <div class="ln-prose">
+        <p>
+            You have programmed agents in two ways: with behaviours, where you write every step, and with a
+            language model, where the steps emerge from a prompt. There is a third way, older than both and
+            designed specifically for agents: say what the agent <em>believes</em>, what it <em>wants</em>,
+            and which <em>plans</em> it knows, and let an interpreter decide what to do next. This is the
+            <mark>BDI</mark> model — beliefs, desires, intentions — and its language is
+            <mark>AgentSpeak</mark>.
+        </p>
+
+        <div class="ln-callout">
+            <i class="bi bi-cpu"></i>
+            <p>
+                <strong>In this browser</strong>
+                The challenges run on a small AgentSpeak interpreter written for this course. It covers
+                what the lesson uses: beliefs, goals, plans with contexts, <code>.print</code> and belief
+                changes. The real plugin, <code>uv add spade_bdi</code>, embeds a complete one. For
+                more of the language, try the <a href="/agentspeak">AgentSpeak playground</a>.
+            </p>
+        </div>
+
+        <h2>The shape of a plan</h2>
+        <pre class="ln-code">{anatomy}</pre>
+        <ul>
+            <li>
+                The <strong>trigger</strong> is the event that the plan responds to: <code>+!goal</code> for a
+                new goal, <code>+belief</code> for a belief that was added, <code>-belief</code> for one that
+                was removed.
+            </li>
+            <li>
+                The <strong>context</strong> is a condition on the agent's beliefs. Names that start with a
+                capital letter are variables: <code>temperature(T)</code> finds the temperature and calls it
+                <code>T</code>.
+            </li>
+            <li>
+                The <strong>body</strong> is what to do, step by step: actions such as <code>.print</code>,
+                new goals with <code>!</code>, and belief changes with <code>+</code> and <code>-</code>.
+            </li>
+        </ul>
+
+        <h2>A BDI agent in SPADE</h2>
+        <p>
+            The AgentSpeak program lives in its own file, and a <code>BDIAgent</code> takes the name of that
+            file as a third argument. To keep this example in one piece, the Python program writes the file
+            first:
+        </p>
+    </div>
+
+    <LiveCodeRunner
+        filename="thermostat.py"
+        code={exampleCode}
+        runCommand="uv run thermostat.py"
+        agents={[{ id: 'thermostat', label: 'thermostat@localhost', icon: 'thermometer-half', color: '#ec4899' }]}
+        trace={exampleTrace}
+    />
+
+    <div class="ln-prose">
+        <h2>What just happened</h2>
+        <ol>
+            <li>
+                The agent started with a belief and a goal. For <code>!check</code> there are two plans; with
+                20 degrees only the second applies, so it printed <em>Comfortable</em>.
+            </li>
+            <li>
+                A second later, Python changed a belief with <code>agent.bdi.set_belief()</code>. Adding a
+                belief is an event too, and the plan <code>+temperature(T) : T &gt; 25</code> responded.
+            </li>
+            <li>That plan created a new goal, <code>!cool</code>, which had its own plan.</li>
+        </ol>
+        <p>
+            Nobody wrote "first check, then wait, then cool". The order came out of the events and the
+            beliefs at each moment. Change the beliefs and the same program behaves differently.
+        </p>
+
+        <h2>Python and AgentSpeak together</h2>
+        <p>
+            A <code>BDIAgent</code> is still a SPADE agent. Through <code>agent.bdi</code>, Python code can
+            read and change beliefs — <code>set_belief</code>, <code>get_belief</code>,
+            <code>remove_belief</code> — so a sensor, a message or another behaviour can feed the reasoning.
+            And the lines printed by <code>.print</code> start with the agent's name, so you can tell who is
+            speaking when there are several.
+        </p>
+
+        <div class="ln-callout">
+            <i class="bi bi-lightbulb"></i>
+            <p>
+                <strong>Key idea</strong>
+                A behaviour says <em>how</em>. A BDI program says <em>what to do when</em>. It suits agents
+                that must keep reacting sensibly while the world changes under them.
+            </p>
+        </div>
+    </div>
+
+    <Challenges slug={slug} items={challenges} />
+</LearnLayout>
+
+<style is:global>
+    .l24-on {
+        fill: none;
+        stroke: #ec4899;
+        stroke-width: 3;
+    }
+</style>

@@ -1,0 +1,250 @@
+---
+import LearnLayout from '../../layouts/LearnLayout.astro';
+import StepPlayer from '../../components/learn/StepPlayer.astro';
+import Challenges from '../../components/learn/Challenges.astro';
+import type { Challenge } from '../../components/learn/Challenges.astro';
+import LiveCodeRunner from '../../components/LiveCodeRunner.astro';
+import type { TraceStep } from '../../components/LiveCodeRunner.astro';
+
+const slug = 'artifacts';
+const out = (text: string): TraceStep => ({ kind: 'print', text });
+
+const captions = [
+    'Not everything in a multi-agent system is an agent. A thermometer, a database or a shared whiteboard has no goals: it is just <strong>there to be used</strong>.',
+    'An <strong>artifact</strong> models that. It has an address like an agent, but it does not decide anything. It does its job and <strong>publishes</strong> what it observes.',
+    'An agent that cares about an artifact <strong>focuses</strong> on it, naming a function to be called.',
+    'From then on, every value the artifact publishes reaches all the agents focused on it.',
+];
+
+const imports = `import asyncio
+import spade
+from spade.agent import Agent
+from spade_artifact import Artifact, ArtifactMixin
+
+`;
+
+const thermometer = (publishLine: string) => `
+class Thermometer(Artifact):
+    async def run(self):
+        await asyncio.sleep(0.3)  # give the agents time to focus
+        for reading in [20, 21, 23]:
+${publishLine}            await asyncio.sleep(0.2)
+        self.kill()
+
+`;
+
+const display = (focusLine: string) => `
+class DisplayAgent(ArtifactMixin, Agent):
+    def on_reading(self, artifact, payload):
+        print(self.name, "shows", payload)
+
+    async def setup(self):
+${focusLine}
+`;
+
+const mainFor = (names: string[]) => `
+async def main():
+    thermometer = Thermometer("thermometer@localhost", "secret")
+    displays = [${names.map((n) => `DisplayAgent("${n}@localhost", "secret")`).join(', ')}]
+    await thermometer.start()
+    for display in displays:
+        await display.start()
+
+    await thermometer.join()
+    await thermometer.stop()
+    for display in displays:
+        await display.stop()
+
+
+if __name__ == "__main__":
+    spade.run(main(), embedded_xmpp_server=True)
+`;
+
+const PUBLISH = '            await self.publish(str(reading))\n';
+const FOCUS = '        await self.artifacts.focus("thermometer@localhost", self.on_reading)\n';
+
+const exampleCode = (imports + thermometer(PUBLISH) + display(FOCUS) + mainFor(['hall', 'kitchen'])).trimEnd();
+
+const exampleTrace: TraceStep[] = [
+    { kind: 'cmd', text: 'uv run thermometer.py' },
+    { kind: 'sys', text: 'hall and kitchen focus on the thermometer' },
+    out('hall shows 20'),
+    out('kitchen shows 20'),
+    out('hall shows 21'),
+    out('kitchen shows 21'),
+    out('hall shows 23'),
+    out('kitchen shows 23'),
+];
+
+const challenges: Challenge[] = [
+    {
+        type: 'code',
+        id: 'focus',
+        prompt: 'The thermometer publishes three readings and the display shows none of them: it has a function for readings, but it is not paying attention to the thermometer. Make the display <strong>focus</strong> on <code>thermometer@localhost</code>.',
+        filename: 'thermometer.py',
+        command: 'uv run thermometer.py',
+        starter: imports + thermometer(PUBLISH) + display('        pass  # Focus on the thermometer, with self.on_reading as the callback\n') + mainFor(['hall']),
+        solution: imports + thermometer(PUBLISH) + display(FOCUS) + mainFor(['hall']),
+        expected: ['hall shows 20', 'hall shows 21', 'hall shows 23'],
+        hint: 'self.artifacts.focus() takes the JID of the artifact and the function to call. It is a coroutine, so await it.',
+    },
+    {
+        type: 'choice',
+        id: 'difference',
+        prompt: 'A system needs a component that reads a weighing scale and makes the weight available to whoever wants it. Why model it as an artifact rather than as an agent?',
+        options: [
+            'Because artifacts are faster than agents.',
+            'Because it has no goals and takes no decisions: it is a resource that agents use and observe.',
+            'Because agents cannot read hardware.',
+            'Because an artifact can receive messages and an agent cannot.',
+        ],
+        answer: 1,
+        explain: 'Agents are for the parts of a system that pursue goals and decide. A scale does neither. Modelling it as an artifact keeps that distinction visible in the design: agents act, artifacts are acted upon and observed.',
+        hint: 'Does a scale want anything?',
+    },
+    {
+        type: 'code',
+        id: 'publish',
+        prompt: 'This thermometer takes its readings and keeps them to itself, so the display has nothing to show. Make the artifact <strong>publish</strong> each reading. (An artifact publishes text.)',
+        filename: 'thermometer.py',
+        command: 'uv run thermometer.py',
+        starter: imports + thermometer('            # Make this reading known to whoever is focused on the thermometer\n') + display(FOCUS) + mainFor(['hall']),
+        solution: imports + thermometer(PUBLISH) + display(FOCUS) + mainFor(['hall']),
+        expected: ['hall shows 20', 'hall shows 21', 'hall shows 23'],
+        hint: 'An artifact has a publish() coroutine that takes a string: await self.publish(str(reading)).',
+    },
+];
+---
+
+<LearnLayout
+    slug={slug}
+    description="Artifacts in SPADE with the spade_artifact plugin: model passive resources that publish observations, and let agents focus on them. With runnable Python challenges."
+>
+    <StepPlayer captions={captions}>
+        <svg class="ln-scene" viewBox="0 0 640 250" role="img" aria-label="Animation: an artifact among agents, the artifact publishing observations, an agent focusing on it, and the observations reaching every focused agent.">
+            <rect class="l25-artifact" x="250" y="90" width="140" height="70" rx="10" />
+            <text class="ln-sc-label" x="320" y="122">thermometer</text>
+            <text class="ln-sc-note" x="320" y="142">artifact</text>
+
+            <g class="ln-sc-agent" transform="translate(90 125)">
+                <circle r="28" /><text class="ln-sc-glyph" y="11">♠</text><text class="ln-sc-label" y="50">hall</text>
+            </g>
+            <g class="ln-sc-agent" transform="translate(550 125)" style="--c:#10b981">
+                <circle r="28" /><text class="ln-sc-glyph" y="11">♠</text><text class="ln-sc-label" y="50">kitchen</text>
+            </g>
+
+            <text class="ln-sc-note ln-sv ln-s1" x="320" y="222">agents have goals · an artifact has a function</text>
+
+            <g class="ln-sv ln-s2">
+                <text class="ln-sc-label" x="320" y="62">publish("21")</text>
+                <text class="ln-sc-note" x="320" y="222">it observes, and announces what it sees</text>
+            </g>
+
+            <g class="ln-sv ln-s3 ln-s4">
+                <line class="ln-sc-link" x1="122" y1="125" x2="246" y2="125" />
+            </g>
+            <g class="ln-sv ln-s3">
+                <text class="ln-sc-label" x="184" y="104">focus</text>
+                <text class="ln-sc-note" x="320" y="222">"tell me whenever you publish something"</text>
+            </g>
+
+            <g class="ln-sv ln-s4">
+                <line class="ln-sc-link" x1="394" y1="125" x2="518" y2="125" />
+                <circle class="ln-sc-packet" cx="180" cy="125" r="6" />
+                <circle class="ln-sc-packet" cx="460" cy="125" r="6" />
+                <text class="ln-sc-label" x="320" y="62">"21"</text>
+                <text class="ln-sc-note" x="320" y="222">every focused agent is told</text>
+            </g>
+        </svg>
+    </StepPlayer>
+
+    <div class="ln-prose">
+        <p>
+            When everything you have is an agent, everything starts to look like one. But some parts of a
+            system do not pursue anything: a sensor, a printer, a shared calendar, a table in a database.
+            Giving them goals and behaviours is pretending. The agents-and-artifacts view of a system keeps
+            the two apart: <mark>agents</mark> are the ones that decide, and <mark>artifacts</mark> are the
+            things in their environment that they use and watch.
+        </p>
+
+        <h2>Writing an artifact</h2>
+        <p>
+            With the <code>spade_artifact</code> plugin, an artifact is a class that inherits from
+            <code>Artifact</code>. It gets a JID and a password, like an agent, and you write:
+        </p>
+        <ul>
+            <li><strong><code>setup()</code></strong>, optionally, to prepare it;</li>
+            <li>
+                <strong><code>run()</code></strong>, its activity — typically a loop that reads something and
+                calls <code>await self.publish(text)</code>.
+            </li>
+        </ul>
+        <p>There are no behaviours and no plans: an artifact has one job.</p>
+
+        <h2>Observing an artifact</h2>
+        <p>
+            An agent gains the ability to observe artifacts through <code>ArtifactMixin</code>, written
+            before <code>Agent</code>. Then it calls
+            <code>await self.artifacts.focus(artifact_jid, callback)</code>, and the callback receives the
+            JID of the artifact and the text that it published.
+        </p>
+    </div>
+
+    <LiveCodeRunner
+        filename="thermometer.py"
+        code={exampleCode}
+        runCommand="uv run thermometer.py"
+        agents={[
+            { id: 'displays', label: 'hall · kitchen', icon: 'display', color: '#2f6bff' },
+            { id: 'thermometer', label: 'thermometer@localhost', icon: 'thermometer-half', color: '#ec4899' },
+        ]}
+        trace={exampleTrace}
+    />
+
+    <div class="ln-prose">
+        <h2>You have seen this before</h2>
+        <p>
+            If this reminds you of the lesson on publish–subscribe, it should. An artifact is built on it:
+            starting an artifact creates a node named after its JID, <code>publish()</code> publishes to
+            that node, and <code>focus()</code> subscribes to it. The plugin wraps the mechanism in the
+            vocabulary of the model, so that the code says what the design means.
+        </p>
+
+        <h2>Ending an artifact</h2>
+        <p>
+            An artifact keeps running until it is told to stop. This thermometer calls
+            <code>self.kill()</code> after its last reading, which is what lets <code>main()</code> wait
+            for it with <code>await thermometer.join()</code>.
+        </p>
+
+        <div class="ln-callout">
+            <i class="bi bi-lightbulb"></i>
+            <p>
+                <strong>Key idea</strong>
+                Ask of each part of your system: does it decide, or is it used? The first is an agent, the
+                second an artifact. Systems designed with that question are easier to explain — and to
+                change.
+            </p>
+        </div>
+
+        <div class="ln-callout" style="--c: #f59e0b">
+            <i class="bi bi-exclamation-triangle"></i>
+            <p>
+                <strong>Watch out</strong>
+                An agent only receives what is published after it focused. Start the artifact first, so
+                that it exists, and give the observers a moment before the first publication — or publish
+                periodically, so that a late observer soon catches up.
+            </p>
+        </div>
+    </div>
+
+    <Challenges slug={slug} items={challenges} />
+</LearnLayout>
+
+<style is:global>
+    .l25-artifact {
+        fill: var(--ln-card);
+        stroke: #ec4899;
+        stroke-width: 2.5;
+    }
+</style>

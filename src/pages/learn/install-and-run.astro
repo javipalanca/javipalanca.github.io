@@ -1,0 +1,334 @@
+---
+import LearnLayout from '../../layouts/LearnLayout.astro';
+import StepPlayer from '../../components/learn/StepPlayer.astro';
+import Challenges from '../../components/learn/Challenges.astro';
+import type { Challenge } from '../../components/learn/Challenges.astro';
+import LiveCodeRunner from '../../components/LiveCodeRunner.astro';
+
+const slug = 'install-and-run';
+
+const captions = [
+    'SPADE is a Python package. With <strong>uv</strong>, <code>uv add spade</code> adds it to your project — and uv takes care of Python and the virtual environment.',
+    'Agents talk through an <strong>XMPP server</strong>. Think of it as the post office. SPADE includes one, so there is nothing else to install.',
+    'With <code>embedded_xmpp_server=True</code>, your program <strong>starts that server itself</strong> before the agents log in.',
+    '<code>uv run my_agents.py</code> is the only command you need: the server starts, the agents talk through it, and everything stops when the program ends.',
+];
+
+const helloCode = `import spade
+from spade.agent import Agent
+from spade.behaviour import OneShotBehaviour
+
+
+class HelloAgent(Agent):
+    class SayHello(OneShotBehaviour):
+        async def run(self):
+            print(f"Hello! I am {self.agent.jid}")
+            await self.agent.stop()
+
+    async def setup(self):
+        self.add_behaviour(self.SayHello())
+
+
+async def main():
+    agent = HelloAgent("alice@localhost", "secret")
+    await agent.start()
+    await spade.wait_until_finished(agent)
+
+
+if __name__ == "__main__":
+    spade.run(main(), embedded_xmpp_server=True)`;
+
+const helloAgents = [{ id: 'alice', label: 'alice@localhost', icon: 'robot', color: '#2f6bff' }];
+
+const helloTrace = [
+    { kind: 'cmd' as const, text: 'uv run hello_agent.py' },
+    { kind: 'ok' as const, text: 'embedded XMPP server started' },
+    { kind: 'msg' as const, dir: 'out' as const, text: 'alice@localhost logs in' },
+    { kind: 'ok' as const, text: 'alice@localhost is online' },
+    { kind: 'print' as const, text: 'Hello! I am alice@localhost' },
+    { kind: 'sys' as const, text: 'agent stopped · server stopped' },
+];
+
+const windowsInit = `<span class="p">&gt;</span> Invoke-WebRequest -UseBasicParsing "https://spadeagents.eu/init.ps1" -OutFile init.ps1
+<span class="p">&gt;</span> powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\\init.ps1
+<span class="o"># only if uv was just installed: make it available in this window</span>
+<span class="p">&gt;</span> $env:Path = "$HOME\\.local\\bin;$env:Path"`;
+
+const embeddedRun = `if __name__ == "__main__":
+    spade.run(main(), embedded_xmpp_server=True)`;
+
+const skeleton = `import spade
+from spade.agent import Agent
+from spade.behaviour import OneShotBehaviour
+
+
+class HelloAgent(Agent):
+    class SayHello(OneShotBehaviour):
+        async def run(self):
+            print("Hello from SPADE")
+            await self.agent.stop()
+
+    async def setup(self):
+        self.add_behaviour(self.SayHello())
+
+
+async def main():
+    agent = HelloAgent("alice@localhost", "secret")
+    await agent.start()
+    await spade.wait_until_finished(agent)
+
+`;
+
+const challenges: Challenge[] = [
+    {
+        type: 'choice',
+        id: 'embedded',
+        prompt: 'What does <code>embedded_xmpp_server=True</code> do in <code>spade.run(main(), embedded_xmpp_server=True)</code>?',
+        options: [
+            'It makes the agents talk to each other without any server.',
+            'It starts an XMPP server inside your program, for its agents to connect to.',
+            'It installs SPADE and its dependencies before running.',
+            'It opens a web page where you can watch your agents.',
+        ],
+        answer: 1,
+        explain: 'Agents always need a server. This option makes your program bring its own: it is started before <code>main()</code> runs and stopped when the program ends, so one command is enough.',
+        hint: 'Remember the post office: agents cannot do without one. So where does it come from in a program that you start with a single command?',
+    },
+    {
+        type: 'code',
+        id: 'skeleton',
+        prompt: 'This program defines an agent and a <code>main()</code> coroutine, but when you run it nothing happens. Add the lines that are missing at the end: when the file is run as a program, hand <code>main()</code> to SPADE, with the embedded server.',
+        filename: 'hello_agent.py',
+        command: 'uv run hello_agent.py',
+        starter: skeleton + '# Hand main() over to SPADE here\n',
+        solution: skeleton + 'if __name__ == "__main__":\n    spade.run(main(), embedded_xmpp_server=True)\n',
+        expected: ['Hello from SPADE'],
+        checks: [
+            {
+                pattern: String.raw`print\(\s*["']Hello from SPADE["']\s*\)[\s\S]*self\.agent\.stop\(\)`,
+                message: 'Leave the agent as it was: only the last line of the program is missing.',
+            },
+            {
+                pattern: String.raw`spade\.run\(\s*main\(\)\s*,\s*embedded_xmpp_server\s*=\s*True\s*\)`,
+                message: 'Pass main() to spade.run() together with embedded_xmpp_server=True, so that the program brings its own server.',
+            },
+            {
+                pattern: String.raw`if\s+__name__\s*==\s*["']__main__["']\s*:\s*\n\s+spade\.run\(`,
+                message: 'Call spade.run() inside if __name__ == "__main__": — the embedded server needs it.',
+            },
+        ],
+        hint: 'Two lines: if __name__ == "__main__": and, indented below it, spade.run(main(), embedded_xmpp_server=True). main() is a coroutine: calling it does not run it, spade.run() does.',
+    },
+    {
+        type: 'choice',
+        id: 'domain',
+        prompt: 'An agent is created with the JID <code>alice@localhost</code>. What does the <code>localhost</code> part stand for?',
+        options: [
+            'The folder where the agent\'s code is stored.',
+            'The name of the Python module that defines the agent.',
+            'The XMPP server the agent logs in to — here, the one on your own machine.',
+            'A password that all local agents share.',
+        ],
+        answer: 2,
+        explain: 'A JID is <em>name@server</em>. The embedded server runs on your own machine, so the agents in this course live at <code>localhost</code>.',
+        hint: 'A JID reads like an e-mail address. What comes after the @ in an e-mail address?',
+    },
+];
+---
+
+<LearnLayout
+    slug={slug}
+    description="Install SPADE with uv and run your first agent program with a single command, using the embedded XMPP server. Lesson 2 of the free Learn SPADE course."
+>
+    <StepPlayer captions={captions}>
+        <svg class="ln-scene" viewBox="0 0 640 250" role="img" aria-label="Animation: adding the spade package with uv, the XMPP server that agents need, the program starting that server itself, and a message travelling through it.">
+            <!-- Step 1: the package -->
+            <g class="ln-sv ln-s1">
+                <rect class="ln-sc-box" x="245" y="70" width="150" height="90" rx="16" />
+                <text class="ln-sc-label" x="320" y="112" style="font-size:20px">spade</text>
+                <text class="ln-sc-note" x="320" y="136">Python package</text>
+                <text class="ln-sc-note" x="320" y="192">$ uv add spade</text>
+            </g>
+
+            <!-- Steps 2–4: the server -->
+            <g class="ln-sv ln-s2 ln-s3 ln-s4">
+                <rect class="ln-sc-box" x="250" y="80" width="140" height="90" rx="16" />
+                <text class="ln-sc-label" x="320" y="120">XMPP server</text>
+                <text class="ln-sc-note" x="320" y="142">localhost:5222</text>
+            </g>
+
+            <text class="ln-sc-note ln-sv ln-s2" x="320" y="200">included in SPADE</text>
+
+            <!-- Steps 3–4: one program holds the server and the agents -->
+            <g class="ln-sv ln-s3 ln-s4">
+                <rect class="l2-program" x="24" y="34" width="592" height="196" rx="18" />
+                <text class="ln-sc-note" x="320" y="58">your program</text>
+                <line class="ln-sc-link" x1="144" y1="125" x2="250" y2="125" />
+                <line class="ln-sc-link" x1="390" y1="125" x2="496" y2="125" />
+                <g class="ln-sc-agent" transform="translate(110 125)" style="--c:#2f6bff">
+                    <circle r="30" /><text class="ln-sc-glyph" y="11">♠</text><text class="ln-sc-label" y="52">alice@localhost</text>
+                </g>
+                <g class="ln-sc-agent" transform="translate(530 125)" style="--c:#10b981">
+                    <circle r="30" /><text class="ln-sc-glyph" y="11">♠</text><text class="ln-sc-label" y="52">bob@localhost</text>
+                </g>
+                <text class="ln-sc-note" x="320" y="215">$ uv run my_agents.py</text>
+            </g>
+
+            <!-- Step 4: a message passing through the server -->
+            <g class="ln-sv ln-s4">
+                <circle class="ln-sc-packet l2-hop-in" cx="150" cy="125" r="6" />
+                <circle class="ln-sc-packet l2-hop-out" cx="396" cy="125" r="6" />
+            </g>
+        </svg>
+    </StepPlayer>
+
+    <div class="ln-prose">
+        <p>
+            In this course your code runs right here in the browser, so there is nothing to install to keep
+            going. But sooner or later you will want agents on your own machine. It takes one tool and
+            <mark>one command to run a program</mark>.
+        </p>
+
+        <h2>Install SPADE with uv</h2>
+        <p>
+            This course uses <a href="https://docs.astral.sh/uv/" rel="noopener">uv</a>, a fast Python
+            project manager. It creates the project, keeps its dependencies in an isolated environment and
+            even installs a suitable Python if you do not have one. SPADE needs <mark>Python 3.11 or
+            newer</mark>.
+        </p>
+        <p>
+            The quickest start is one command. It installs uv if you do not have it, asks for a project name
+            and creates a project with SPADE and its main plugins already added, plus a first agent in
+            <code>main.py</code>. On Linux and macOS:
+        </p>
+        <pre class="ln-code"><span class="p">$</span> curl -fsSL https://spadeagents.eu/init.sh | sh</pre>
+        <p>On Windows, in PowerShell:</p>
+        <pre class="ln-code" set:html={windowsInit} />
+        <p>
+            Then go into the project and run the agent with <code>uv run main.py</code>. If you prefer to
+            set up the project yourself, these three commands do the essential part:
+        </p>
+        <pre class="ln-code"><span class="p">$</span> uv init my-agents
+<span class="p">$</span> cd my-agents
+<span class="p">$</span> uv add spade</pre>
+        <p>
+            The first creates a project folder, and the last adds SPADE to it. Either way there is no
+            virtual environment to activate: you run things through uv, and it uses the right one.
+        </p>
+
+        <h2>Agents need a server</h2>
+        <p>
+            Remember from the last lesson that agents never talk to each other directly: every message goes
+            through an <mark>XMPP server</mark>. So before any agent can start, a server has to be running.
+            SPADE includes one, and the simplest way to use it is to let your program start it:
+        </p>
+        <pre class="ln-code">{embeddedRun}</pre>
+        <p>
+            The last line does three things. It starts an XMPP server on your machine, it runs your
+            <code>main()</code> coroutine, and when <code>main()</code> finishes it stops the agents and the
+            server. This is the <mark>embedded server</mark>, and every program in this course uses it.
+        </p>
+        <p>
+            The line above it matters too. <code>if __name__ == "__main__":</code> means "only when this
+            file is run as a program". The embedded server does part of its work in helper processes, and
+            recent versions of Python start those by loading your file again. Without that guard, the file
+            would start everything a second time inside each of them, and the agents could not connect.
+        </p>
+
+        <div class="ln-callout">
+            <i class="bi bi-lightbulb"></i>
+            <p>
+                <strong>Key idea</strong>
+                With the embedded server, a multi-agent program is a single file that you start with a
+                single command. Nothing has to be running beforehand.
+            </p>
+        </div>
+
+        <h2>Run your program</h2>
+        <p>
+            Save your agents in a file inside the project and run it with <code>uv run</code>. Here is the
+            agent from the previous lesson:
+        </p>
+    </div>
+
+    <LiveCodeRunner
+        filename="hello_agent.py"
+        code={helloCode}
+        runCommand="uv run hello_agent.py"
+        agents={helloAgents}
+        trace={helloTrace}
+    />
+
+    <div class="ln-prose">
+        <p>
+            Notice that you never created an account for <code>alice</code>. The first time an agent logs in,
+            SPADE registers it on the server with the JID and password you gave it.
+        </p>
+
+        <h2>The shape of every SPADE program</h2>
+        <p>Look at the end of the example. Every program in this course ends the same way:</p>
+        <ul>
+            <li>an <code>async def main()</code> coroutine that creates and starts your agents;</li>
+            <li>the guard <code>if __name__ == "__main__":</code>, and inside it</li>
+            <li>
+                a call to <code>spade.run(main(), embedded_xmpp_server=True)</code>, which starts the server,
+                runs that coroutine and, when it finishes, stops any agent still running.
+            </li>
+        </ul>
+
+        <div class="ln-callout" style="--c: var(--secondary-color)">
+            <i class="bi bi-info-circle"></i>
+            <p>
+                <strong>Good to know</strong>
+                The embedded server lives and dies with your program. When agents in <em>different</em>
+                programs, or on different machines, have to talk to each other, the server runs on its own.
+                That is the subject of the <a href="/learn/real-xmpp-server">last section</a> — until then,
+                one program and one command is all you need.
+            </p>
+        </div>
+
+        <h2>When it does not work</h2>
+        <div class="ln-table-wrap">
+            <table class="ln-table">
+                <thead>
+                    <tr><th>What you see</th><th>What it means</th></tr>
+                </thead>
+                <tbody>
+                    <tr><th><code>ConnectionFailure</code> after a few seconds</th><td>No server was reachable: check that the last line passes <code>embedded_xmpp_server=True</code>.</td></tr>
+                    <tr><th>"The port 5222 … is already in use"</th><td>Another XMPP server — often another SPADE program — is running on this machine. Stop it, or give the embedded server other ports with <code>xmpp_server_options</code>.</td></tr>
+                    <tr><th>The program starts twice, or the agents cannot connect</th><td><code>spade.run()</code> is not inside <code>if __name__ == "__main__":</code>.</td></tr>
+                    <tr><th>Nothing is printed at all</th><td>You defined <code>main()</code> but never passed it to <code>spade.run()</code>.</td></tr>
+                    <tr><th>"No module named spade"</th><td>The program was not started with <code>uv run</code>, or it is outside the project where you ran <code>uv add spade</code>.</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <Challenges slug={slug} items={challenges} />
+</LearnLayout>
+
+<style is:global>
+    .l2-program {
+        fill: none;
+        stroke: var(--ln-muted);
+        stroke-width: 1.5;
+        stroke-dasharray: 5 6;
+    }
+
+    /* alice → server, then server → bob */
+    .l2-hop-in {
+        animation: l2Hop 2.4s ease-in-out infinite;
+    }
+
+    .l2-hop-out {
+        animation: l2Hop 2.4s ease-in-out infinite;
+        animation-delay: -1.2s;
+    }
+
+    @keyframes l2Hop {
+        0% { transform: translateX(0); opacity: 0; }
+        8% { opacity: 1; }
+        42% { transform: translateX(94px); opacity: 1; }
+        50%, 100% { transform: translateX(94px); opacity: 0; }
+    }
+</style>

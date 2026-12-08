@@ -1,0 +1,322 @@
+---
+// End-of-lesson challenges, one tab per challenge. Two kinds:
+//
+//  - 'choice': multiple choice with an explanation.
+//  - 'code':   the learner edits a program and presses Run.
+//
+// 'code' challenges really run: the program is executed as Python in the
+// browser (Pyodide, in a Web Worker — see src/scripts/pyRunner.ts) against
+// spade-lite, an in-memory stand-in for SPADE (public/py/spade_lite). A
+// challenge is solved when the program's stdout equals `expected` and every
+// optional regex in `checks` matches the source (use those to rule out
+// shortcuts such as hard-coding the answer).
+export interface ChoiceChallenge {
+  type: 'choice';
+  id: string;
+  prompt: string; // trusted HTML
+  options: string[]; // trusted HTML
+  answer: number;
+  explain: string; // trusted HTML, shown once solved
+  hint: string;
+}
+
+export interface CodeChallenge {
+  type: 'code';
+  id: string;
+  prompt: string; // trusted HTML
+  filename: string;
+  command: string;
+  starter: string;
+  solution: string;
+  expected: string[];
+  checks?: { pattern: string; flags?: string; message: string }[];
+  timeoutMs?: number; // default 10000
+  hint: string;
+}
+
+export type Challenge = ChoiceChallenge | CodeChallenge;
+
+interface Props {
+  slug: string;
+  items: Challenge[];
+}
+
+const { slug, items } = Astro.props;
+const letters = ['A', 'B', 'C', 'D', 'E', 'F'];
+---
+
+<section class="ln-ch" data-slug={slug} aria-labelledby="ln-ch-title">
+    <div class="ln-ch-head">
+        <div>
+            <div class="ln-kicker">Time to practise</div>
+            <h2 id="ln-ch-title">Challenges</h2>
+        </div>
+        <span class="ln-ch-progress"><span class="ln-ch-done">0</span>/{items.length} solved</span>
+    </div>
+
+    <div class="ln-ch-tabs" role="tablist" aria-label="Challenges">
+        {items.map((item, i) => (
+            <button
+                class="ln-ch-tab"
+                type="button"
+                role="tab"
+                id={`ln-ch-tab-${item.id}`}
+                aria-controls={`ln-ch-panel-${item.id}`}
+                aria-selected={i === 0 ? 'true' : 'false'}
+                aria-label={`Challenge ${i + 1}`}
+                data-id={item.id}
+            >{i + 1}</button>
+        ))}
+    </div>
+
+    {items.map((item, i) => (
+        <div
+            class="ln-ch-panel"
+            role="tabpanel"
+            id={`ln-ch-panel-${item.id}`}
+            aria-labelledby={`ln-ch-tab-${item.id}`}
+            data-id={item.id}
+            data-type={item.type}
+            hidden={i !== 0}
+        >
+            <div class="ln-kicker">Challenge {i + 1} of {items.length}</div>
+            <p class="ln-ch-prompt" set:html={item.prompt} />
+
+            {item.type === 'choice' && (
+                <div class="ln-ch-options">
+                    {item.options.map((option, j) => (
+                        <button class="ln-ch-option" type="button" data-i={j}>
+                            <span class="ln-ch-key">{letters[j]}</span>
+                            <span set:html={option} />
+                        </button>
+                    ))}
+                </div>
+            )}
+
+            {item.type === 'code' && (
+                <>
+                    <p class="ln-ch-label">Expected output</p>
+                    <div class="ln-ch-expected">{item.expected.join('\n')}</div>
+
+                    <div class="ln-ch-editor">
+                        <div class="ln-ch-editor-bar">
+                            <span>{item.filename}</span>
+                            <button class="ln-ch-link ln-ch-reset" type="button">Reset</button>
+                            <button class="ln-ch-link ln-ch-solution" type="button">Show solution</button>
+                        </div>
+                        <textarea
+                            class="ln-ch-code"
+                            rows={item.starter.split('\n').length + 1}
+                            spellcheck="false"
+                            autocapitalize="off"
+                            autocomplete="off"
+                            aria-label={`Code editor: ${item.filename}`}
+                        >{item.starter}</textarea>
+                    </div>
+
+                    <div class="ln-ch-term" role="log" aria-live="polite"><span class="is-dim">Press Run to see your program's output here.</span></div>
+                </>
+            )}
+
+            <div class="ln-ch-actions">
+                {item.type === 'code' && (
+                    <>
+                        <button class="ln-ch-run" type="button"><i class="bi bi-play-fill"></i>Run</button>
+                        <span class="ln-ch-sim" title="Your code runs as real Python in this browser tab, against spade-lite: the same API as SPADE, with messages delivered in memory instead of over XMPP.">runs in your browser</span>
+                    </>
+                )}
+                <button class="ln-ch-link ln-ch-hint" type="button"><i class="bi bi-lightbulb me-1"></i>Ask for a hint</button>
+            </div>
+
+            <div class="ln-ch-feedback" role="status"></div>
+        </div>
+    ))}
+
+    <script type="application/json" class="ln-ch-data" set:html={JSON.stringify(items)}></script>
+</section>
+
+<script>
+    import { solvedIn, markSolved } from '../../scripts/learnProgress';
+    import { runPython, warmUp } from '../../scripts/pyRunner';
+
+    const esc = (s: unknown) =>
+        String(s ?? '').replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c] as string);
+
+    const normalise = (lines: string[]) =>
+        lines.map((l) => l.replace(/\s+$/, '')).join('\n').replace(/\n+$/, '');
+
+    document.querySelectorAll<HTMLElement>('.ln-ch').forEach((root) => {
+        const slug = root.dataset.slug || '';
+        const items: any[] = JSON.parse(root.querySelector('.ln-ch-data')?.textContent || '[]');
+        const tabs = [...root.querySelectorAll<HTMLButtonElement>('.ln-ch-tab')];
+        const panels = [...root.querySelectorAll<HTMLElement>('.ln-ch-panel')];
+        const doneEl = root.querySelector<HTMLElement>('.ln-ch-done')!;
+
+        const select = (id: string) => {
+            tabs.forEach((t) => t.setAttribute('aria-selected', String(t.dataset.id === id)));
+            panels.forEach((p) => (p.hidden = p.dataset.id !== id));
+        };
+
+        const paint = () => {
+            const solved = solvedIn(slug);
+            tabs.forEach((t) => t.classList.toggle('is-solved', solved.includes(t.dataset.id || '')));
+            doneEl.textContent = String(items.filter((it) => solved.includes(it.id)).length);
+        };
+
+        const feedback = (panel: HTMLElement, kind: 'ok' | 'bad' | 'hint' | 'none', html = '') => {
+            const box = panel.querySelector<HTMLElement>('.ln-ch-feedback')!;
+            box.className = `ln-ch-feedback is-${kind}`;
+            box.innerHTML = html;
+        };
+
+        const succeed = (panel: HTMLElement, item: any, html: string) => {
+            markSolved(slug, item.id);
+            paint();
+            const solved = solvedIn(slug);
+            const next = items.find((it) => !solved.includes(it.id));
+            const tail = next
+                ? `<button class="ln-ch-next" type="button" data-next="${next.id}">Next challenge →</button>`
+                : ' <strong>That was the last one — lesson complete.</strong>';
+            feedback(panel, 'ok', `<strong>Correct.</strong> ${html}${tail}`);
+        };
+
+        tabs.forEach((t) => t.addEventListener('click', () => select(t.dataset.id || '')));
+
+        root.addEventListener('click', (e) => {
+            const btn = (e.target as HTMLElement).closest<HTMLElement>('[data-next]');
+            if (!btn) return;
+            select(btn.dataset.next || '');
+            root.querySelector<HTMLElement>(`.ln-ch-tab[data-id="${btn.dataset.next}"]`)?.focus();
+        });
+
+        panels.forEach((panel) => {
+            const item = items.find((it) => it.id === panel.dataset.id);
+            if (!item) return;
+
+            panel.querySelector('.ln-ch-hint')?.addEventListener('click', () => {
+                feedback(panel, 'hint', `<strong>Hint.</strong> ${esc(item.hint)}`);
+            });
+
+            if (item.type === 'choice') {
+                const options = [...panel.querySelectorAll<HTMLButtonElement>('.ln-ch-option')];
+                options.forEach((opt) => {
+                    opt.addEventListener('click', () => {
+                        options.forEach((o) => o.classList.remove('is-wrong'));
+                        if (Number(opt.dataset.i) === item.answer) {
+                            opt.classList.add('is-right');
+                            options.forEach((o) => (o.disabled = true));
+                            succeed(panel, item, item.explain);
+                        } else {
+                            opt.classList.add('is-wrong');
+                            feedback(panel, 'bad', '<strong>Not quite.</strong> Have another look, or ask for a hint.');
+                        }
+                    });
+                });
+            }
+
+            if (item.type === 'code') {
+                const code = panel.querySelector<HTMLTextAreaElement>('.ln-ch-code')!;
+                const term = panel.querySelector<HTMLElement>('.ln-ch-term')!;
+                const runBtn = panel.querySelector<HTMLButtonElement>('.ln-ch-run')!;
+                const idle = term.innerHTML;
+                let active: { stop(): void } | null = null;
+
+                const setRunning = (on: boolean) => {
+                    runBtn.classList.toggle('is-running', on);
+                    runBtn.innerHTML = on
+                        ? '<i class="bi bi-stop-fill"></i>Stop'
+                        : '<i class="bi bi-play-fill"></i>Run';
+                };
+
+                const print = (cls: string, text: string) => {
+                    const line = document.createElement('span');
+                    if (cls) line.className = cls;
+                    line.textContent = text + '\n';
+                    term.appendChild(line);
+                    term.scrollTop = term.scrollHeight;
+                    return line;
+                };
+
+                // Start fetching Python as soon as the learner shows interest.
+                code.addEventListener('focus', warmUp, { once: true });
+                runBtn.addEventListener('pointerenter', warmUp, { once: true });
+
+                panel.querySelector('.ln-ch-reset')!.addEventListener('click', () => {
+                    active?.stop();
+                    code.value = item.starter;
+                    term.innerHTML = idle;
+                    feedback(panel, 'none');
+                });
+                panel.querySelector('.ln-ch-solution')!.addEventListener('click', () => {
+                    code.value = item.solution;
+                });
+
+                runBtn.addEventListener('click', async () => {
+                    if (active) return active.stop();
+
+                    const source = code.value;
+                    const stdout: string[] = [];
+                    let sawError = false;
+                    let status: HTMLElement | null = null;
+                    term.innerHTML = '';
+                    term.insertAdjacentHTML('beforeend', `<span><span class="is-prompt">$</span> ${esc(item.command)}\n</span>`);
+                    feedback(panel, 'none');
+                    setRunning(true);
+
+                    const run = runPython(source, item.filename, {
+                        onStatus: (s) => {
+                            status?.remove();
+                            status = s === 'loading' ? print('is-dim', 'Loading Python (first run only)…') : null;
+                        },
+                        onOutput: (stream, line) => {
+                            if (stream === 'out') stdout.push(line);
+                            else sawError = true;
+                            print(stream === 'err' ? 'is-err' : '', line);
+                        },
+                    }, item.timeoutMs ?? 10000);
+                    active = run;
+                    const result = await run.result;
+                    if (active !== run) return; // superseded by a newer run
+                    active = null;
+                    (status as HTMLElement | null)?.remove();
+                    setRunning(false);
+
+                    if (result.reason === 'stopped') {
+                        print('is-dim', 'Stopped.');
+                        return;
+                    }
+                    if (result.reason === 'unavailable') {
+                        print('is-err', `Python could not be loaded: ${result.message || 'unknown error'}`);
+                        feedback(panel, 'bad', '<strong>Could not run.</strong> Python is downloaded the first time you press Run, so check your connection and try again.');
+                        return;
+                    }
+                    if (result.reason === 'timeout') {
+                        print('is-err', `Stopped: the program was still running after ${Math.round((item.timeoutMs ?? 10000) / 1000)} seconds.`);
+                        feedback(panel, 'bad', sawError
+                            ? '<strong>Not yet.</strong> A behaviour failed with the error above. In SPADE that ends the behaviour but not its agent, so the program kept waiting — fix the error first.'
+                            : '<strong>Not yet.</strong> Your program never finished. An agent keeps running until something stops it — is there a path where <code>stop()</code> is never reached?');
+                        return;
+                    }
+                    if (result.reason === 'error') {
+                        feedback(panel, 'bad', '<strong>Not yet.</strong> Your program stopped with an error — read the last line of the message above.');
+                        return;
+                    }
+
+                    const stripped = source.replace(/#.*$/gm, '');
+                    const failing = (item.checks || []).find((c: any) => !new RegExp(c.pattern, c.flags || '').test(stripped));
+                    if (normalise(stdout) !== normalise(item.expected)) {
+                        feedback(panel, 'bad', sawError
+                            ? '<strong>Not yet.</strong> Something went wrong while the program was running — read the message in red above.'
+                            : "<strong>Not yet.</strong> Your program runs, but its output doesn't match the expected output.");
+                    } else if (failing) {
+                        feedback(panel, 'bad', `<strong>Almost.</strong> The output is right, but: ${esc(failing.message)}`);
+                    } else {
+                        succeed(panel, item, 'The output matches.');
+                    }
+                });
+            }
+        });
+
+        paint();
+    });
+</script>

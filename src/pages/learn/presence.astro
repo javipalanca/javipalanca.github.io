@@ -1,0 +1,356 @@
+---
+import LearnLayout from '../../layouts/LearnLayout.astro';
+import StepPlayer from '../../components/learn/StepPlayer.astro';
+import Challenges from '../../components/learn/Challenges.astro';
+import type { Challenge } from '../../components/learn/Challenges.astro';
+import LiveCodeRunner from '../../components/LiveCodeRunner.astro';
+import type { TraceStep } from '../../components/LiveCodeRunner.astro';
+
+const slug = 'presence';
+const out = (text: string): TraceStep => ({ kind: 'print', text });
+
+const captions = [
+    'Before asking an agent for something, it helps to know whether it is there at all. That is <strong>presence</strong>: every agent announces whether it is available.',
+    'Presence is not public. To see another agent\'s presence you <strong>subscribe</strong> to it — and it has to approve.',
+    'Once approved, the other agent is one of your <strong>contacts</strong>, and the server tells you its current presence.',
+    'From then on you are notified of every change: a new status, or the moment it goes offline. No polling, no messages.',
+];
+
+const imports = (extra = '') => `import asyncio
+import spade
+from spade.agent import Agent
+${extra ? extra + '\n' : ''}
+
+`;
+
+const boss = (subscribeLine: string) => `class BossAgent(Agent):
+    def on_available(self, peer_jid, presence_info, last_presence):
+        name = peer_jid.split("/")[0]
+        print(name, "is available -", presence_info.status or "no status")
+
+    def on_unavailable(self, peer_jid, presence_info, last_presence):
+        print(peer_jid.split("/")[0], "is unavailable")
+
+    async def setup(self):
+        self.presence.on_available = self.on_available
+        self.presence.on_unavailable = self.on_unavailable
+${subscribeLine}`;
+
+const SUBSCRIBE = '        self.presence.subscribe("worker@localhost")\n';
+
+const exampleCode = (
+    imports('from spade.presence import PresenceShow') +
+    `class WorkerAgent(Agent):
+    async def setup(self):
+        self.presence.approve_all = True
+
+
+` +
+    boss(SUBSCRIBE) +
+    `
+
+async def main():
+    worker = WorkerAgent("worker@localhost", "secret")
+    boss = BossAgent("boss@localhost", "secret")
+    await worker.start()
+    await boss.start()
+    await asyncio.sleep(1)
+
+    worker.presence.set_presence(show=PresenceShow.AWAY, status="coffee break")
+    await asyncio.sleep(1)
+
+    await worker.stop()
+    await asyncio.sleep(1)
+    await boss.stop()
+
+
+if __name__ == "__main__":
+    spade.run(main(), embedded_xmpp_server=True)`
+).trimEnd();
+
+const exampleTrace: TraceStep[] = [
+    { kind: 'cmd', text: 'uv run presence.py' },
+    { kind: 'msg', dir: 'out', text: 'subscribe' },
+    { kind: 'msg', dir: 'in', text: 'subscribed' },
+    out('worker@localhost is available - no status'),
+    { kind: 'sys', text: 'worker: set_presence(AWAY, "coffee break")' },
+    out('worker@localhost is available - coffee break'),
+    { kind: 'sys', text: 'worker stops' },
+    out('worker@localhost is unavailable'),
+];
+
+const showTable = [
+    ['PresenceShow.CHAT', 'ready and willing to talk'],
+    ['PresenceShow.AWAY', 'away for a moment'],
+    ['PresenceShow.EXTENDED_AWAY', 'away for a long time'],
+    ['PresenceShow.DND', 'do not disturb: busy'],
+];
+
+const subscribeProgram = (subscribeLine: string) =>
+    imports('from spade.presence import PresenceShow') +
+    `class WorkerAgent(Agent):
+    async def setup(self):
+        self.presence.approve_all = True
+
+
+` +
+    boss(subscribeLine) +
+    `
+
+async def main():
+    worker = WorkerAgent("worker@localhost", "secret")
+    boss = BossAgent("boss@localhost", "secret")
+    await worker.start()
+    await boss.start()
+    await asyncio.sleep(0.3)
+
+    worker.presence.set_presence(show=PresenceShow.DND, status="busy")
+    await asyncio.sleep(0.3)
+    await boss.stop()
+    await worker.stop()
+
+
+if __name__ == "__main__":
+    spade.run(main(), embedded_xmpp_server=True)
+`;
+
+const approveProgram = (approveLine: string) =>
+    imports() +
+    `class WorkerAgent(Agent):
+    def on_subscribe(self, peer_jid):
+        print("request from", peer_jid)
+${approveLine}
+    async def setup(self):
+        self.presence.on_subscribe = self.on_subscribe
+
+
+` +
+    boss(SUBSCRIBE) +
+    `
+
+async def main():
+    worker = WorkerAgent("worker@localhost", "secret")
+    boss = BossAgent("boss@localhost", "secret")
+    await worker.start()
+    await boss.start()
+    await asyncio.sleep(0.3)
+    await boss.stop()
+    await worker.stop()
+
+
+if __name__ == "__main__":
+    spade.run(main(), embedded_xmpp_server=True)
+`;
+
+const challenges: Challenge[] = [
+    {
+        type: 'code',
+        id: 'subscribe',
+        prompt: 'The boss has its callbacks ready, but nothing is ever printed: it never asked to see the worker\'s presence. <strong>Subscribe</strong> the boss to <code>worker@localhost</code>.',
+        filename: 'presence.py',
+        command: 'uv run presence.py',
+        starter: subscribeProgram('        # Ask to see the presence of worker@localhost\n'),
+        solution: subscribeProgram(SUBSCRIBE),
+        expected: ['worker@localhost is available - no status', 'worker@localhost is available - busy'],
+        hint: 'The presence manager has a subscribe() method that takes the JID of the agent you want to follow: self.presence.subscribe("...").',
+    },
+    {
+        type: 'choice',
+        id: 'approval',
+        prompt: 'Agent A calls <code>self.presence.subscribe("b@localhost")</code>. Agent B receives the request and does nothing with it. What does A know about B\'s presence?',
+        options: [
+            'Everything: subscribing is enough.',
+            'Only whether B is online, not its status text.',
+            'Nothing, until B approves the subscription.',
+            'Nothing ever: B would have to subscribe to A instead.',
+        ],
+        answer: 2,
+        explain: 'A subscription is a request, and the other agent decides. Until B calls <code>approve_subscription()</code> — or has <code>approve_all</code> set — the server does not forward B\'s presence to A.',
+        hint: 'Would you want any stranger to be told when you are online?',
+    },
+    {
+        type: 'code',
+        id: 'approve',
+        prompt: 'This worker handles subscription requests itself. It prints who is asking, but it never says yes, so the boss sees nothing. <strong>Approve the request</strong> inside <code>on_subscribe</code>.',
+        filename: 'approve.py',
+        command: 'uv run approve.py',
+        starter: approveProgram('        # Let this agent see our presence\n'),
+        solution: approveProgram('        self.presence.approve_subscription(peer_jid)\n'),
+        expected: ['request from boss@localhost', 'worker@localhost is available - no status'],
+        hint: 'The callback receives the JID of whoever is asking. Pass it to self.presence.approve_subscription().',
+    },
+];
+---
+
+<LearnLayout
+    slug={slug}
+    description="Presence in SPADE: know which agents are available, subscribe to their presence, approve requests and react when a contact changes status or goes offline. With runnable Python challenges."
+>
+    <StepPlayer captions={captions}>
+        <svg class="ln-scene" viewBox="0 0 640 250" role="img" aria-label="Animation: an agent announcing its presence, another agent subscribing to it, the approval, and presence changes being notified.">
+            <line class="ln-sc-link" x1="124" y1="130" x2="516" y2="130" />
+
+            <g class="ln-sc-agent" transform="translate(90 130)">
+                <circle r="30" /><text class="ln-sc-glyph" y="11">♠</text><text class="ln-sc-label" y="52">boss</text>
+            </g>
+            <g class="ln-sc-agent" transform="translate(550 130)" style="--c:#f59e0b">
+                <circle r="30" /><text class="ln-sc-glyph" y="11">♠</text><text class="ln-sc-label" y="52">worker</text>
+            </g>
+
+            <g class="ln-sv ln-s1 ln-s3">
+                <circle class="l16-dot" cx="576" cy="104" r="9" />
+                <text class="ln-sc-note" x="550" y="76">available</text>
+            </g>
+            <text class="ln-sc-note ln-sv ln-s1" x="320" y="222">the boss cannot see it yet</text>
+
+            <g class="ln-sv ln-s2">
+                <circle class="ln-sc-packet l16-go" cx="130" cy="130" r="7" />
+                <text class="ln-sc-label" x="320" y="104">subscribe</text>
+                <text class="ln-sc-note" x="320" y="222">"may I see your presence?"</text>
+            </g>
+
+            <g class="ln-sv ln-s3">
+                <circle class="ln-sc-packet l16-back" cx="510" cy="130" r="7" />
+                <text class="ln-sc-label" x="320" y="104">subscribed</text>
+                <text class="ln-sc-note" x="320" y="222">approved: the worker is now a contact of the boss</text>
+            </g>
+
+            <g class="ln-sv ln-s4">
+                <circle class="l16-dot l16-away" cx="576" cy="104" r="9" />
+                <text class="ln-sc-note" x="540" y="76">away · "coffee break"</text>
+                <circle class="ln-sc-packet l16-back" cx="510" cy="130" r="7" />
+                <rect class="ln-sc-box ln-sc-box-on" x="24" y="30" width="170" height="34" rx="17" />
+                <text class="ln-sc-on-text" x="109" y="52">on_available()</text>
+                <text class="ln-sc-note" x="320" y="222">every change is pushed to the subscribers</text>
+            </g>
+        </svg>
+    </StepPlayer>
+
+    <div class="ln-prose">
+        <p>
+            Messages tell you what another agent <em>says</em>. They do not tell you whether it is there. If
+            a worker has crashed, a request to it simply gets no answer, and you find out when your timeout
+            runs out. <mark>Presence</mark> closes that gap: agents announce their availability, and the
+            agents that follow them hear about it at once. It comes from XMPP, the same technology that
+            puts the green dot next to a name in a chat application.
+        </p>
+
+        <h2>Every agent has a presence</h2>
+        <p>
+            Each agent has a presence manager in <code>self.presence</code>. An agent becomes
+            <em>available</em> when it starts and <em>unavailable</em> when it stops, without any code. On
+            top of that it can say more about itself with <code>set_presence()</code>:
+        </p>
+        <ul>
+            <li>a <strong>show</strong> value, which is one of a fixed list;</li>
+            <li>a <strong>status</strong>, which is any text you like.</li>
+        </ul>
+        <div class="ln-table-wrap">
+            <table class="ln-table">
+                <thead>
+                    <tr><th>Show</th><th>Meaning</th></tr>
+                </thead>
+                <tbody>
+                    {showTable.map(([name, meaning]) => (
+                        <tr><th>{name}</th><td>{meaning}</td></tr>
+                    ))}
+                </tbody>
+            </table>
+        </div>
+
+        <h2>Following another agent</h2>
+        <p>
+            You only see the presence of agents you are <mark>subscribed</mark> to. Subscribing is a
+            request: the other agent can approve each one in its <code>on_subscribe</code> callback, or
+            accept everybody by setting <code>approve_all</code>. Then you react to changes with two more
+            callbacks, <code>on_available</code> and <code>on_unavailable</code>:
+        </p>
+    </div>
+
+    <LiveCodeRunner
+        filename="presence.py"
+        code={exampleCode}
+        runCommand="uv run presence.py"
+        agents={[
+            { id: 'boss', label: 'boss@localhost', icon: 'eye', color: '#2f6bff' },
+            { id: 'worker', label: 'worker@localhost', icon: 'person-workspace', color: '#f59e0b' },
+        ]}
+        trace={exampleTrace}
+    />
+
+    <div class="ln-prose">
+        <p>
+            Neither agent has a behaviour, and not one message was sent with <code>send()</code>. Presence
+            travels on its own channel, and SPADE calls your functions when something changes. Here the
+            callbacks are plain functions; write them as <code>async def</code> instead when they need to
+            <code>await</code> something, such as sending a message.
+        </p>
+
+        <h2>What a callback receives</h2>
+        <ul>
+            <li>
+                <strong><code>peer_jid</code></strong>: who changed. It may carry a suffix after a
+                <code>/</code> that identifies the connection, which is why the example keeps only the part
+                before it.
+            </li>
+            <li>
+                <strong><code>presence_info</code></strong>: the new presence, with <code>.show</code>,
+                <code>.status</code> and <code>.is_available()</code>.
+            </li>
+            <li><strong><code>last_presence</code></strong>: what it was before, if anything.</li>
+        </ul>
+
+        <h2>Contacts</h2>
+        <p>
+            The agents you follow are your <mark>contacts</mark>. You do not have to wait for a callback to
+            know about them: <code>self.presence.get_contacts()</code> returns them all, and
+            <code>self.presence.get_contact(jid).is_available()</code> answers the question that matters
+            before delegating work — <em>is it there right now?</em>
+        </p>
+
+        <div class="ln-callout">
+            <i class="bi bi-lightbulb"></i>
+            <p>
+                <strong>Key idea</strong>
+                Presence tells you that an agent is connected, not that it will do what you ask. Use it to
+                choose who to talk to, and keep the timeouts on your requests.
+            </p>
+        </div>
+    </div>
+
+    <Challenges slug={slug} items={challenges} />
+</LearnLayout>
+
+<style is:global>
+    .l16-dot {
+        fill: #10b981;
+        stroke: var(--ln-stage-bg);
+        stroke-width: 3;
+    }
+
+    .l16-dot.l16-away {
+        fill: #f59e0b;
+    }
+
+    .l16-go {
+        animation: l16Go 1.8s ease-in-out infinite;
+    }
+
+    .l16-back {
+        animation: l16Back 1.8s ease-in-out infinite;
+    }
+
+    @keyframes l16Go {
+        0% { transform: translateX(0); opacity: 0; }
+        10% { opacity: 1; }
+        85% { transform: translateX(380px); opacity: 1; }
+        100% { transform: translateX(380px); opacity: 0; }
+    }
+
+    @keyframes l16Back {
+        0% { transform: translateX(0); opacity: 0; }
+        10% { opacity: 1; }
+        85% { transform: translateX(-380px); opacity: 1; }
+        100% { transform: translateX(-380px); opacity: 0; }
+    }
+</style>

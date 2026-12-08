@@ -1,0 +1,410 @@
+---
+import LearnLayout from '../../layouts/LearnLayout.astro';
+import StepPlayer from '../../components/learn/StepPlayer.astro';
+import Challenges from '../../components/learn/Challenges.astro';
+import type { Challenge } from '../../components/learn/Challenges.astro';
+import LiveCodeRunner from '../../components/LiveCodeRunner.astro';
+import type { TraceStep } from '../../components/LiveCodeRunner.astro';
+
+const slug = 'performatives';
+const out = (text: string): TraceStep => ({ kind: 'print', text });
+
+const captions = [
+    'The body says <em>what</em> a message is about. It does not say what the sender <strong>wants</strong>: is this an order, a fact, a question?',
+    'The <strong>performative</strong> answers that. It is a metadata label that states the intention of the message.',
+    'Agents share a small vocabulary of performatives, taken from the <strong>FIPA</strong> standard, so that they all mean the same thing by them.',
+    'Because it is metadata, templates can filter on it: one behaviour for requests, another for information.',
+];
+
+const vocabulary = [
+    { x: 80, name: 'inform', meaning: 'here is a fact' },
+    { x: 200, name: 'request', meaning: 'please do this' },
+    { x: 320, name: 'agree', meaning: 'I will do it' },
+    { x: 440, name: 'refuse', meaning: 'I will not' },
+    { x: 560, name: 'failure', meaning: 'I tried, it failed' },
+];
+
+const routes = [
+    { y: 64, name: 'request', target: 'Commands' },
+    { y: 154, name: 'inform', target: 'Readings' },
+];
+
+const exampleCode = `import asyncio
+import spade
+from spade.agent import Agent
+from spade.behaviour import CyclicBehaviour, OneShotBehaviour
+from spade.message import Message
+from spade.template import Template
+
+
+class HomeAgent(Agent):
+    class Readings(CyclicBehaviour):
+        async def run(self):
+            msg = await self.receive(timeout=10)
+            if msg:
+                print("noted:", msg.body)
+
+    class Commands(CyclicBehaviour):
+        async def run(self):
+            msg = await self.receive(timeout=10)
+            if msg:
+                print("doing:", msg.body)
+
+    async def setup(self):
+        informs = Template()
+        informs.set_metadata("performative", "inform")
+        self.add_behaviour(self.Readings(), informs)
+
+        requests = Template()
+        requests.set_metadata("performative", "request")
+        self.add_behaviour(self.Commands(), requests)
+
+
+class SensorAgent(Agent):
+    class Report(OneShotBehaviour):
+        async def run(self):
+            fact = Message(to="home@localhost")
+            fact.set_metadata("performative", "inform")
+            fact.body = "it is 28 degrees"
+            await self.send(fact)
+
+            order = Message(to="home@localhost")
+            order.set_metadata("performative", "request")
+            order.body = "open the window"
+            await self.send(order)
+
+    async def setup(self):
+        self.add_behaviour(self.Report())
+
+
+async def main():
+    home = HomeAgent("home@localhost", "secret")
+    sensor = SensorAgent("sensor@localhost", "secret")
+    await home.start()
+    await sensor.start()
+    await asyncio.sleep(1)
+    await sensor.stop()
+    await home.stop()
+
+
+if __name__ == "__main__":
+    spade.run(main(), embedded_xmpp_server=True)`;
+
+const exampleTrace: TraceStep[] = [
+    { kind: 'cmd', text: 'uv run home.py' },
+    { kind: 'msg', dir: 'in', text: 'inform · it is 28 degrees' },
+    out('noted: it is 28 degrees'),
+    { kind: 'msg', dir: 'in', text: 'request · open the window' },
+    out('doing: open the window'),
+];
+
+const labelHead = `import spade
+from spade.agent import Agent
+from spade.behaviour import OneShotBehaviour
+from spade.message import Message
+from spade.template import Template
+
+
+class HomeAgent(Agent):
+    class Commands(OneShotBehaviour):
+        async def run(self):
+            msg = await self.receive(timeout=1)
+            if msg:
+                print("doing:", msg.body)
+            else:
+                print("nothing to do")
+            await self.agent.stop()
+
+    async def setup(self):
+        requests = Template()
+        requests.set_metadata("performative", "request")
+        self.add_behaviour(self.Commands(), requests)
+
+
+class SensorAgent(Agent):
+    class Ask(OneShotBehaviour):
+        async def run(self):
+            msg = Message(to="home@localhost")
+`;
+const labelTail = `            msg.body = "open the window"
+            await self.send(msg)
+
+    async def setup(self):
+        self.add_behaviour(self.Ask())
+
+
+async def main():
+    home = HomeAgent("home@localhost", "secret")
+    sensor = SensorAgent("sensor@localhost", "secret")
+    await home.start()
+    await sensor.start()
+    await spade.wait_until_finished(home)
+
+
+if __name__ == "__main__":
+    spade.run(main(), embedded_xmpp_server=True)
+`;
+
+const readHead = `import spade
+from spade.agent import Agent
+from spade.behaviour import CyclicBehaviour, OneShotBehaviour
+from spade.message import Message
+
+
+class HomeAgent(Agent):
+    class Inbox(CyclicBehaviour):
+        async def run(self):
+            msg = await self.receive(timeout=0.5)
+            if msg:
+`;
+const readTail = `                print(kind + ":", msg.body)
+            else:
+                await self.agent.stop()
+
+    async def setup(self):
+        self.add_behaviour(self.Inbox())
+
+
+class SensorAgent(Agent):
+    class Report(OneShotBehaviour):
+        async def run(self):
+            for kind, text in [("inform", "it is 28 degrees"), ("request", "open the window")]:
+                msg = Message(to="home@localhost")
+                msg.set_metadata("performative", kind)
+                msg.body = text
+                await self.send(msg)
+
+    async def setup(self):
+        self.add_behaviour(self.Report())
+
+
+async def main():
+    home = HomeAgent("home@localhost", "secret")
+    sensor = SensorAgent("sensor@localhost", "secret")
+    await home.start()
+    await sensor.start()
+    await spade.wait_until_finished(home)
+
+
+if __name__ == "__main__":
+    spade.run(main(), embedded_xmpp_server=True)
+`;
+
+const fipaBuild = `from spade.fipa_message import FIPAMessageBuilder
+
+msg = (
+    FIPAMessageBuilder(sender="sensor@localhost", receiver="home@localhost")
+    .set_performative("inform")
+    .set_body({"temperature": 28, "room": "kitchen"})   # sent as JSON
+    .set_ontology("home-climate")
+    .build()
+)
+await self.send(msg)`;
+
+const fipaParse = `from spade.fipa_message import FIPAMessageParser
+
+msg = await self.receive(timeout=10)
+if msg:
+    parser = FIPAMessageParser(msg)
+    if parser.get_performative() == "inform":
+        data = parser.parse_body()   # {"temperature": 28, "room": "kitchen"}`;
+
+const challenges: Challenge[] = [
+    {
+        type: 'code',
+        id: 'label',
+        prompt: 'The home agent only listens to <strong>requests</strong>, and the sensor\'s message carries no performative at all, so it is ignored. Label the message as a request.',
+        filename: 'home.py',
+        command: 'uv run home.py',
+        starter: labelHead + '            # Say what this message is: a request\n' + labelTail,
+        solution: labelHead + '            msg.set_metadata("performative", "request")\n' + labelTail,
+        expected: ['doing: open the window'],
+        hint: 'The performative is ordinary metadata: msg.set_metadata("performative", ...). Look at the template in HomeAgent for the exact key and value.',
+    },
+    {
+        type: 'choice',
+        id: 'meaning',
+        prompt: 'An agent receives a message with the performative <code>request</code> and the body <code>"open the window"</code>. What does SPADE do because of that performative?',
+        options: [
+            'It makes the agent carry out the request automatically.',
+            'It sends an <code>agree</code> back to the sender.',
+            'It rejects the message unless a behaviour for requests exists.',
+            'Nothing by itself: it is a label for templates and for your code.',
+        ],
+        answer: 3,
+        explain: 'SPADE transports the performative like any other metadata and attaches no behaviour to it. Its meaning comes from the agents: templates filter on it, and your code decides what a request, an inform or a refuse leads to.',
+        hint: 'Think about how the performative was set in the example. Was a special method involved, or the same one used for any label?',
+    },
+    {
+        type: 'code',
+        id: 'read',
+        prompt: 'This agent has one behaviour for everything and prints <code>?</code> where the kind of message should be. <strong>Read the performative</strong> from each message instead.',
+        filename: 'inbox.py',
+        command: 'uv run inbox.py',
+        starter: readHead + '                kind = "?"\n' + readTail,
+        solution: readHead + '                kind = msg.get_metadata("performative")\n' + readTail,
+        expected: ['inform: it is 28 degrees', 'request: open the window'],
+        timeoutMs: 4000,
+        checks: [
+            {
+                pattern: String.raw`get_metadata\(\s*["']performative["']\s*\)`,
+                message: 'Read the label from the message with get_metadata("performative").',
+            },
+        ],
+        hint: 'What set_metadata(key, value) writes, get_metadata(key) reads back.',
+    },
+];
+---
+
+<LearnLayout
+    slug={slug}
+    description="FIPA performatives in SPADE: label messages as inform, request, agree or refuse with metadata, read the labels and filter on them with templates. With runnable Python challenges."
+>
+    <StepPlayer captions={captions}>
+        <svg class="ln-scene" viewBox="0 0 640 250" role="img" aria-label="Animation: a message whose intention is unclear, the performative label that states it, the shared vocabulary of performatives, and templates routing messages by performative.">
+            <g class="ln-sv ln-s1 ln-s2">
+                <rect class="ln-sc-box" x="170" y="50" width="300" height="130" rx="12" />
+                <text class="ln-sc-label" x="320" y="78">Message</text>
+                <text class="ln-sc-note" x="320" y="106">body = "open the window"</text>
+            </g>
+            <text class="ln-sc-note ln-sv ln-s1" x="320" y="146">an order? a fact? a question?</text>
+            <g class="ln-sv ln-s2">
+                <rect class="ln-sc-box ln-sc-box-on" x="190" y="124" width="260" height="34" rx="8" />
+                <text class="ln-sc-on-text" x="320" y="146">performative = "request"</text>
+            </g>
+
+            <g class="ln-sv ln-s3">
+                {vocabulary.map((v) => (
+                    <g>
+                        <rect class="ln-sc-box" x={v.x - 50} y="88" width="100" height="34" rx="17" />
+                        <text class="ln-sc-label" x={v.x} y="110">{v.name}</text>
+                        <text class="l10-meaning" x={v.x} y="146">{v.meaning}</text>
+                    </g>
+                ))}
+            </g>
+
+            <g class="ln-sv ln-s4">
+                {routes.map((r) => (
+                    <g>
+                        <rect class="ln-sc-box" x="60" y={r.y} width="120" height="34" rx="17" />
+                        <text class="ln-sc-label" x="120" y={r.y + 22}>{r.name}</text>
+                        <line class="ln-sc-link" x1="184" y1={r.y + 17} x2="416" y2={r.y + 17} />
+                        <text class="ln-sc-note" x="300" y={r.y + 8}>template</text>
+                        <rect class="ln-sc-box ln-sc-box-on" x="420" y={r.y} width="160" height="34" rx="12" />
+                        <text class="ln-sc-on-text" x="500" y={r.y + 22}>{r.target}</text>
+                    </g>
+                ))}
+            </g>
+        </svg>
+    </StepPlayer>
+
+    <div class="ln-prose">
+        <p>
+            Read this message: <em>"the window is open"</em>. Is the sender telling you a fact, asking you
+            to check, or complaining? People work it out from tone and context. Agents cannot, so a
+            message says it outright, in a label called the <mark>performative</mark>.
+        </p>
+
+        <h2>A label with an agreed meaning</h2>
+        <p>
+            In the last lesson you invented your own metadata, like <code>topic</code>. The performative is
+            metadata too — the key is <code>"performative"</code> — but its values are not invented. They
+            come from <mark>FIPA</mark>, the standard for agent communication, which defines a list of
+            intentions that a message can have. These are the ones you will meet most often:
+        </p>
+        <div class="ln-table-wrap">
+            <table class="ln-table">
+                <thead>
+                    <tr><th>Performative</th><th>The sender is saying…</th></tr>
+                </thead>
+                <tbody>
+                    <tr><th>inform</th><td>"this is true" — a fact or a result</td></tr>
+                    <tr><th>request</th><td>"please do this"</td></tr>
+                    <tr><th>agree</th><td>"I will do what you asked"</td></tr>
+                    <tr><th>refuse</th><td>"I will not do what you asked"</td></tr>
+                    <tr><th>failure</th><td>"I tried to do it, and it went wrong"</td></tr>
+                    <tr><th>cfp</th><td>"who can do this, and on what terms?" (call for proposals)</td></tr>
+                    <tr><th>propose</th><td>"I could do it on these terms"</td></tr>
+                </tbody>
+            </table>
+        </div>
+        <p>
+            You set it like any other label, with
+            <code>msg.set_metadata("performative", "inform")</code>, and read it with
+            <code>msg.get_metadata("performative")</code>.
+        </p>
+
+        <h2>Sorting by intention</h2>
+        <p>
+            Since a performative is metadata, a template can match on it. This home agent treats what it is
+            <em>told</em> and what it is <em>asked to do</em> in separate behaviours:
+        </p>
+    </div>
+
+    <LiveCodeRunner
+        filename="home.py"
+        code={exampleCode}
+        runCommand="uv run home.py"
+        agents={[
+            { id: 'home', label: 'home@localhost', icon: 'house', color: '#10b981' },
+            { id: 'sensor', label: 'sensor@localhost', icon: 'thermometer-half', color: '#2f6bff' },
+        ]}
+        trace={exampleTrace}
+    />
+
+    <div class="ln-prose">
+        <h2>SPADE does not enforce it</h2>
+        <p>
+            A performative is a convention, not a mechanism. SPADE carries it and lets templates filter on
+            it, and that is all. Nothing forces an agent to answer a <code>request</code>, and nothing
+            stops you from writing <code>"reqest"</code> by mistake — the message will simply match no
+            template.
+        </p>
+
+        <div class="ln-callout">
+            <i class="bi bi-lightbulb"></i>
+            <p>
+                <strong>Key idea</strong>
+                Use the standard names even in a system where you write every agent. A message that says
+                <code>request</code> or <code>refuse</code> can be understood by anyone who reads the code,
+                and by agents written by somebody else.
+            </p>
+        </div>
+
+        <h2>Other labels</h2>
+        <p>
+            A message can carry as many labels as it needs, and a template can require several at once: all
+            of them have to match. A common pattern is the performative plus a label of your own that says
+            what the message is about — <code>request</code> and <code>topic = "heating"</code>, for
+            example — so that one behaviour handles exactly one kind of conversation.
+        </p>
+
+        <h2>Complete FIPA-ACL messages</h2>
+        <p>
+            The FIPA standard defines more than the performative: the <em>language</em> of the content, its
+            <em>ontology</em> (the vocabulary it uses), the <em>protocol</em> the conversation follows and a
+            <em>conversation id</em>. They are all metadata too, and <code>spade.fipa_message</code> has two
+            helpers so that you do not write them by hand. <code>FIPAMessageBuilder</code> builds the
+            message — and refuses a misspelt performative such as <code>"reqest"</code>:
+        </p>
+        <pre class="ln-code">{fipaBuild}</pre>
+        <p>
+            <code>FIPAMessageParser</code> reads one, and decodes a JSON content back into Python values:
+        </p>
+        <pre class="ln-code">{fipaParse}</pre>
+        <p>
+            What they build and read are ordinary SPADE messages, so everything in this lesson —
+            <code>send()</code>, <code>receive()</code>, templates on the performative — works with them
+            unchanged.
+        </p>
+    </div>
+
+    <Challenges slug={slug} items={challenges} />
+</LearnLayout>
+
+<style is:global>
+    .ln-scene text.l10-meaning {
+        fill: var(--ln-muted);
+        font-size: 10.5px;
+    }
+</style>

@@ -1,0 +1,299 @@
+---
+import LearnLayout from '../../layouts/LearnLayout.astro';
+import StepPlayer from '../../components/learn/StepPlayer.astro';
+import SimulatedModelNote from '../../components/learn/SimulatedModelNote.astro';
+import Challenges from '../../components/learn/Challenges.astro';
+import type { Challenge } from '../../components/learn/Challenges.astro';
+import LiveCodeRunner from '../../components/LiveCodeRunner.astro';
+import type { TraceStep } from '../../components/LiveCodeRunner.astro';
+
+const slug = 'llm-retrieval';
+const out = (text: string): TraceStep => ({ kind: 'print', text });
+
+const captions = [
+    'A model has never read your company handbook, your product manual or last week\'s report. Asked about them, it can only guess.',
+    'So you <strong>index</strong> your documents: each piece of text is stored in a <strong>vector store</strong> together with an <em>embedding</em>, a list of numbers that captures what it is about.',
+    'When a question arrives, the store is <strong>searched</strong> for the pieces most similar to it.',
+    'Those pieces go into the prompt, and the model answers <strong>from them</strong>. This is retrieval-augmented generation: RAG.',
+];
+
+const docs = [
+    { y: 44, text: 'Employees get 23 days of holidays…' },
+    { y: 84, text: 'Expenses are refunded within…' },
+    { y: 124, text: 'Remote work is allowed on…' },
+];
+
+const imports = `import spade
+from spade_llm import ChatAgent, LLMAgent, LLMProvider, RetrievalAgent
+from spade_llm.rag import Chroma, Document, VectorStoreRetriever
+from spade_llm.tools import RetrievalTool
+
+`;
+
+const documents = (extra = '') => `
+documents = [
+    Document(content="Employees get 23 days of holidays per year."),
+    Document(content="Expenses are refunded within 10 days."),
+    Document(content="Remote work is allowed on Fridays."),
+${extra}]
+`;
+
+const userAgent = (question: string) => `
+
+QUESTIONS = ["${question}"]
+
+
+def show(text, sender):
+    print("assistant:", text)
+`;
+
+const mainFor = (addLine: string) => `
+
+async def main():
+    provider = LLMProvider(model="ollama/llama3.1:8b")
+    embedder = LLMProvider(model="ollama/nomic-embed-text")
+
+    # 1. Index the documents
+    store = Chroma(collection_name="handbook", embedding_fn=embedder.get_embeddings)
+    await store.initialize()
+${addLine}
+    # 2. An agent that owns the knowledge base
+    librarian = RetrievalAgent(
+        jid="librarian@localhost",
+        password="secret",
+        retriever=VectorStoreRetriever(vector_store=store),
+    )
+
+    # 3. An LLM agent that can search it
+    search = RetrievalTool(
+        retrieval_agent_jid="librarian@localhost",
+        name="search_handbook",
+        description="Search the company handbook: holidays, expenses, remote work, office",
+    )
+    assistant = LLMAgent(
+        jid="assistant@localhost",
+        password="secret",
+        provider=provider,
+        system_prompt="Answer questions about the company using the handbook.",
+        tools=[search],
+    )
+    user = ChatAgent("user@localhost", "secret", target_agent_jid="assistant@localhost", display_callback=show)
+
+    await librarian.start()
+    await assistant.start()
+    await user.start()
+
+    for question in QUESTIONS:
+        await user.ask(question)
+
+    await user.stop()
+    await assistant.stop()
+    await librarian.stop()
+
+
+if __name__ == "__main__":
+    spade.run(main(), embedded_xmpp_server=True)
+`;
+
+const ADD = '    await store.add_documents(documents)\n';
+
+const exampleCode = (imports + documents() + userAgent('How many holidays do I get?') + mainFor(ADD)).trimEnd();
+
+const exampleTrace: TraceStep[] = [
+    { kind: 'cmd', text: 'uv run handbook.py' },
+    { kind: 'sys', text: '3 documents indexed in "handbook"' },
+    { kind: 'msg', dir: 'out', text: 'How many holidays do I get?' },
+    { kind: 'sys', text: 'model asks for: search_handbook(query=…)' },
+    { kind: 'sys', text: 'librarian returns the most similar documents' },
+    out('assistant: Employees get 23 days of holidays per year.'),
+];
+
+const challenges: Challenge[] = [
+    {
+        type: 'code',
+        id: 'index',
+        prompt: 'The assistant searches the handbook and finds nothing. The vector store is created and initialised, but it is <strong>empty</strong>: the list of documents was never put into it. Index the documents.',
+        filename: 'handbook.py',
+        command: 'uv run handbook.py',
+        starter: imports + documents() + userAgent('How many holidays do I get?') + mainFor('    # The store is ready, but nothing has been indexed\n'),
+        solution: imports + documents() + userAgent('How many holidays do I get?') + mainFor(ADD),
+        expected: ['assistant: Employees get 23 days of holidays per year.'],
+        hint: 'The store has an add_documents() coroutine that takes a list of Document objects: await store.add_documents(documents).',
+    },
+    {
+        type: 'choice',
+        id: 'why',
+        prompt: 'A handbook has 400 pages. Why retrieve a few relevant pieces for each question, instead of pasting the whole handbook into the system prompt?',
+        options: [
+            'Because a system prompt cannot contain more than one paragraph.',
+            'Because a prompt has a size limit, and every extra page makes each answer slower, dearer and less focused.',
+            'Because the model would memorise the handbook and repeat it to other users.',
+            'There is no reason: pasting everything is always the better option.',
+        ],
+        answer: 1,
+        explain: 'A model reads its whole prompt for every answer. Retrieval keeps the prompt small by sending only the passages that have to do with the question — and it scales to collections far larger than any prompt could hold.',
+        hint: 'Remember the lesson on context: what happens as the text sent to the model grows?',
+    },
+    {
+        type: 'code',
+        id: 'extend',
+        prompt: 'Nobody can tell the user where the office is, because the handbook does not say. Add a document to the list with exactly this content: <code>The office is at 12 Harbour Street.</code>',
+        filename: 'handbook.py',
+        command: 'uv run handbook.py',
+        starter: imports + documents('    # Add the missing piece of knowledge here\n') + userAgent('Where is the office?') + mainFor(ADD),
+        solution:
+            imports +
+            documents('    Document(content="The office is at 12 Harbour Street."),\n') +
+            userAgent('Where is the office?') +
+            mainFor(ADD),
+        expected: ['assistant: The office is at 12 Harbour Street.'],
+        hint: 'Each entry in the list is a Document(content="..."). Add one more, with a comma at the end.',
+    },
+];
+---
+
+<LearnLayout
+    slug={slug}
+    description="Retrieval-augmented generation with SPADE-LLM: index documents in a vector store, serve them with a RetrievalAgent and let an LLM agent search them with a tool. With runnable Python challenges."
+>
+    <StepPlayer captions={captions}>
+        <svg class="ln-scene" viewBox="0 0 640 250" role="img" aria-label="Animation: a model that cannot answer from documents it has not seen, documents indexed in a vector store, a search for the most similar ones, and the model answering from them.">
+            <rect class="ln-sc-box" x="470" y="72" width="120" height="48" rx="12" />
+            <text class="ln-sc-label" x="530" y="101">model</text>
+
+            <g class="ln-sv ln-s1">
+                <text class="ln-sc-label" x="250" y="100">"How many holidays do I get?"</text>
+                <text class="ln-sc-note" x="530" y="150">it has never seen the handbook</text>
+            </g>
+
+            <g class="ln-sv ln-s2 ln-s3 ln-s4">
+                <text class="ln-sc-note" x="200" y="26">vector store</text>
+                {docs.map((d, i) => (
+                    <g class={i === 0 ? '' : 'l21-other'}>
+                        <rect class="ln-sc-box" x="40" y={d.y} width="320" height="32" rx="8" />
+                        <text class="ln-sc-note" x="200" y={d.y + 21}>{d.text}</text>
+                    </g>
+                ))}
+            </g>
+            <text class="ln-sc-note ln-sv ln-s2" x="200" y="186">each one stored with its embedding</text>
+
+            <g class="ln-sv ln-s3 ln-s4">
+                <rect class="l21-hit" x="34" y="38" width="332" height="44" rx="12" />
+            </g>
+            <g class="ln-sv ln-s3">
+                <text class="ln-sc-label" x="200" y="186">"How many holidays do I get?"</text>
+                <text class="ln-sc-note" x="200" y="206">search: which document is most similar?</text>
+            </g>
+
+            <g class="ln-sv ln-s4">
+                <path class="ln-sc-link" d="M370 60 L466 88" />
+                <text class="ln-sc-label" x="320" y="200">"Employees get 23 days of holidays per year."</text>
+                <text class="ln-sc-note" x="320" y="222">answered from the document, not from memory</text>
+            </g>
+        </svg>
+    </StepPlayer>
+
+    <div class="ln-prose">
+        <p>
+            Tools let a model act, and context lets it follow a conversation. Neither helps when the answer
+            is in a pile of documents that the model has never seen. <mark>Retrieval</mark> is the missing
+            piece: before answering, the agent looks the question up in your documents and hands the
+            relevant passages to the model.
+        </p>
+
+        <SimulatedModelNote
+            rules={[
+                'The vector store is simulated in memory, and its embeddings are plain word counts: a document matches a question when they <em>share words</em>. A real embedding model also matches texts that mean the same with different words.',
+                'After a search, the model answers with the best-matching document, unchanged.',
+            ]}
+        />
+
+        <h2>Three pieces</h2>
+        <div class="ln-table-wrap">
+            <table class="ln-table">
+                <thead>
+                    <tr><th>Piece</th><th>Job</th></tr>
+                </thead>
+                <tbody>
+                    <tr><th>Chroma</th><td>the vector store: keeps documents and finds the ones similar to a query</td></tr>
+                    <tr><th>RetrievalAgent</th><td>an agent that owns a store and answers search requests by message</td></tr>
+                    <tr><th>RetrievalTool</th><td>a ready-made tool that lets an LLM agent ask that agent</td></tr>
+                </tbody>
+            </table>
+        </div>
+        <p>
+            Splitting it this way is very much in the spirit of this course: the knowledge base is an
+            <em>agent</em>. It has a JID, several assistants can share it, and it can run on another
+            machine.
+        </p>
+        <p>
+            The Chroma vector store is an optional part of SPADE-LLM. Add it to your project with
+            <code>uv add "spade_llm[chroma]"</code>.
+        </p>
+    </div>
+
+    <LiveCodeRunner
+        filename="handbook.py"
+        code={exampleCode}
+        runCommand="uv run handbook.py"
+        agents={[
+            { id: 'assistant', label: 'assistant@localhost', icon: 'stars', color: '#d946ef' },
+            { id: 'librarian', label: 'librarian@localhost', icon: 'book', color: '#10b981' },
+        ]}
+        trace={exampleTrace}
+    />
+
+    <div class="ln-prose">
+        <h2>Embeddings</h2>
+        <p>
+            The store does not compare words; it compares <mark>embeddings</mark>. An embedding model
+            turns a text into a list of numbers, in such a way that texts about the same thing get similar
+            lists. That is the job of the second provider in the example, <code>embedder</code>: it is not
+            used to chat, only to convert documents and questions into numbers. Always use the same
+            embedding model for indexing and for searching.
+        </p>
+
+        <h2>From files to documents</h2>
+        <p>
+            Here the documents are three sentences typed into the program. Real ones come from files and
+            are far longer, so they are loaded and cut into overlapping pieces first — SPADE-LLM has
+            <code>DirectoryLoader</code> and <code>RecursiveCharacterTextSplitter</code> for that — and you
+            index the pieces. Small pieces are found precisely; large ones keep more context. It is the
+            setting most worth experimenting with.
+        </p>
+
+        <div class="ln-callout">
+            <i class="bi bi-lightbulb"></i>
+            <p>
+                <strong>Key idea</strong>
+                Retrieval does not teach the model anything. It puts the right text in front of it at the
+                right moment — so the quality of the answer is the quality of what was retrieved.
+            </p>
+        </div>
+
+        <div class="ln-callout" style="--c: #f59e0b">
+            <i class="bi bi-exclamation-triangle"></i>
+            <p>
+                <strong>Watch out</strong>
+                The search tool is still a tool: the model decides when to use it from its description.
+                Say plainly what the knowledge base contains, or the model will answer from memory and
+                never look.
+            </p>
+        </div>
+    </div>
+
+    <Challenges slug={slug} items={challenges} />
+</LearnLayout>
+
+<style is:global>
+    .ln-sp[data-step="3"] .l21-other,
+    .ln-sp[data-step="4"] .l21-other {
+        opacity: 0.35;
+    }
+
+    .l21-hit {
+        fill: none;
+        stroke: var(--ln-ok);
+        stroke-width: 2.5;
+    }
+</style>

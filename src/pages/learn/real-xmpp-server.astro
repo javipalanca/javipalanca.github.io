@@ -1,0 +1,366 @@
+---
+import LearnLayout from '../../layouts/LearnLayout.astro';
+import StepPlayer from '../../components/learn/StepPlayer.astro';
+import Challenges from '../../components/learn/Challenges.astro';
+import type { Challenge } from '../../components/learn/Challenges.astro';
+import LiveCodeRunner from '../../components/LiveCodeRunner.astro';
+import type { TraceStep } from '../../components/LiveCodeRunner.astro';
+
+const slug = 'real-xmpp-server';
+const out = (text: string): TraceStep => ({ kind: 'print', text });
+
+const captions = [
+    'Every program in this course carried its own <strong>embedded server</strong>: agents and server in one process. That is how you develop. It is not how a system lives.',
+    'In production the <strong>XMPP server runs on its own</strong>, and programs connect to it. The part of a JID after the <code>@</code> is the name of that server.',
+    'Agents on <strong>different machines</strong> then talk through it. Your code does not change: the same <code>send()</code> and <code>receive()</code>.',
+    'Servers can also talk to <strong>each other</strong>, so agents of different organisations can meet — like e-mail, but for agents.',
+];
+
+const exampleCode = `import os
+import spade
+from spade.agent import Agent
+from spade.behaviour import OneShotBehaviour
+from spade.message import Message
+
+SERVER = os.environ.get("SPADE_SERVER", "localhost")
+PASSWORD = os.environ.get("SPADE_PASSWORD", "secret")
+
+
+class ReceiverAgent(Agent):
+    class Listen(OneShotBehaviour):
+        async def run(self):
+            msg = await self.receive(timeout=10)
+            if msg:
+                print("got:", msg.body, "from", msg.sender.bare)
+            await self.agent.stop()
+
+    async def setup(self):
+        self.add_behaviour(self.Listen())
+
+
+class SenderAgent(Agent):
+    class Say(OneShotBehaviour):
+        async def run(self):
+            msg = Message(to=f"bob@{SERVER}")
+            msg.body = "Hello from far away"
+            await self.send(msg)
+            await self.agent.stop()
+
+    async def setup(self):
+        self.add_behaviour(self.Say())
+
+
+async def main():
+    bob = ReceiverAgent(f"bob@{SERVER}", PASSWORD)
+    alice = SenderAgent(f"alice@{SERVER}", PASSWORD)
+    await bob.start()
+    await alice.start()
+    await spade.wait_until_finished([alice, bob])
+
+
+if __name__ == "__main__":
+    spade.run(main())`;
+
+const exampleTrace: TraceStep[] = [
+    { kind: 'cmd', text: 'SPADE_SERVER=factory.example.org uv run hello.py' },
+    { kind: 'sys', text: 'connecting to factory.example.org:5222' },
+    { kind: 'ok', text: 'bob@factory.example.org is online' },
+    { kind: 'ok', text: 'alice@factory.example.org is online' },
+    out('got: Hello from far away from alice@factory.example.org'),
+];
+
+const serverCommands = `<span class="p">$</span> uv run spade run                              <span class="o"># domain localhost, port 5222</span>
+<span class="p">$</span> uv run spade run --client_port 6222           <span class="o"># on another port</span>
+<span class="p">$</span> uv run spade run --bind 0.0.0.0               <span class="o"># reachable from other machines</span>
+<span class="p">$</span> uv run spade run --host factory.example.org   <span class="o"># agents are name@factory.example.org</span>
+<span class="p">$</span> uv run spade run --debug                      <span class="o"># and show what goes through it</span>`;
+
+const twoTerminals = `<span class="o"># terminal 1: the server, left running</span>
+<span class="p">$</span> uv run spade run
+
+<span class="o"># terminal 2, 3…: your programs</span>
+<span class="p">$</span> uv run hello.py`;
+
+const lastLine = `spade.run(main())   # no embedded server: one is already running`;
+
+const agentOptions = `from spade.agent import ConnectionFailure
+
+agent = MyAgent(
+    "sensor@factory.example.org",
+    password,
+    port=5222,              # the port of the server
+    verify_security=True,   # check the server's certificate
+)
+try:
+    await agent.start(auto_register=False, timeout=30)   # the account must already exist
+except ConnectionFailure:
+    print("Is the XMPP server running, and reachable?")`;
+
+const head = `import spade
+from spade.agent import Agent
+from spade.behaviour import OneShotBehaviour
+from spade.message import Message
+
+SERVER = "factory.example.org"
+
+
+class ReceiverAgent(Agent):
+    class Listen(OneShotBehaviour):
+        async def run(self):
+            msg = await self.receive(timeout=1)
+            if msg:
+                print("got:", msg.body, "from", msg.sender.bare)
+            else:
+                print("nothing arrived")
+            await self.agent.stop()
+
+    async def setup(self):
+        self.add_behaviour(self.Listen())
+
+
+class SenderAgent(Agent):
+    class Say(OneShotBehaviour):
+        async def run(self):
+`;
+const tail = `            msg.body = "Hello from far away"
+            await self.send(msg)
+            await self.agent.stop()
+
+    async def setup(self):
+        self.add_behaviour(self.Say())
+
+
+async def main():
+    bob = ReceiverAgent(f"bob@{SERVER}", "secret")
+    alice = SenderAgent(f"alice@{SERVER}", "secret")
+    await bob.start()
+    await alice.start()
+    await spade.wait_until_finished([alice, bob])
+
+
+if __name__ == "__main__":
+    spade.run(main())
+`;
+
+const challenges: Challenge[] = [
+    {
+        type: 'code',
+        id: 'address',
+        prompt: 'This program was moved from a laptop to a real server, <code>factory.example.org</code>. Both agents now live there, but Bob gets nothing: one address was left behind. Find it and fix it, using the <code>SERVER</code> variable.',
+        filename: 'hello.py',
+        command: 'uv run hello.py',
+        starter: head + '            msg = Message(to="bob@localhost")\n' + tail,
+        solution: head + '            msg = Message(to=f"bob@{SERVER}")\n' + tail,
+        expected: ['got: Hello from far away from alice@factory.example.org'],
+        checks: [
+            {
+                pattern: String.raw`Message\(\s*to\s*=\s*f["']bob@\{SERVER\}["']`,
+                message: 'Build the address from the SERVER variable, so that it is written in one place only.',
+            },
+        ],
+        hint: 'Bob is now bob@factory.example.org. Build his address like the ones in main(): f"bob@{SERVER}".',
+    },
+    {
+        type: 'choice',
+        id: 'account',
+        prompt: 'You start <code>sensor@factory.example.org</code> for the first time and it fails to connect, although the server is running and reachable. Which is the most likely reason?',
+        options: [
+            'SPADE agents can only connect to <code>localhost</code>.',
+            'The account does not exist on that server, and the server does not let agents register themselves.',
+            'The agent has no behaviours yet.',
+            'A JID cannot contain dots.',
+        ],
+        answer: 1,
+        explain: 'An agent logs in like a user: with an account. SPADE\'s built-in server accepts new agents as they arrive, and by default an agent tries to register itself. A production server usually has that switched off, so the administrator creates the accounts — and the agent is started with <code>auto_register=False</code>.',
+        hint: 'What would you need before you could log in to a chat service for the first time?',
+    },
+    {
+        type: 'choice',
+        id: 'unchanged',
+        prompt: 'A system of twelve agents moves from one laptop to three machines and a company XMPP server. What has to change in the <strong>behaviours</strong>?',
+        options: [
+            'Every <code>send()</code> needs the IP address of the machine where the receiver runs.',
+            'Each behaviour must open a network connection before receiving.',
+            'Nothing: agents are addressed by JID, and the server finds them wherever they are.',
+            'Messages between machines must be sent with a different method.',
+        ],
+        answer: 2,
+        explain: 'This is what the XMPP server buys you. An agent knows JIDs, never machines. Where each agent runs is a deployment decision that you can change without touching the code — only the addresses and the passwords, which is why they belong in configuration.',
+        hint: 'Look at the example: is there an IP address or a machine name anywhere in the behaviours?',
+    },
+];
+---
+
+<LearnLayout
+    slug={slug}
+    description="Take SPADE agents to a real XMPP server: the built-in server, external servers, accounts and registration, security, and keeping addresses in configuration."
+>
+    <StepPlayer captions={captions}>
+        <svg class="ln-scene" viewBox="0 0 640 250" role="img" aria-label="Animation: agents in one process, agents connected to an XMPP server, agents on different machines, and two servers connected to each other.">
+            <g class="ln-sv ln-s1">
+                <rect class="ln-sc-box" x="170" y="50" width="300" height="140" rx="16" />
+                <text class="ln-sc-note" x="320" y="74">one Python process</text>
+                <g class="ln-sc-agent" transform="translate(250 130)"><circle r="26" /><text class="ln-sc-glyph" y="10">♠</text></g>
+                <g class="ln-sc-agent" transform="translate(390 130)" style="--c:#10b981"><circle r="26" /><text class="ln-sc-glyph" y="10">♠</text></g>
+                <line class="ln-sc-link" x1="280" y1="130" x2="360" y2="130" />
+            </g>
+
+            <g class="ln-sv ln-s2 ln-s3 ln-s4">
+                <rect class="ln-sc-box ln-sc-box-on" x="230" y="100" width="180" height="50" rx="12" />
+                <text class="ln-sc-on-text" x="320" y="130">XMPP server</text>
+                <line class="ln-sc-link" x1="116" y1="125" x2="226" y2="125" />
+                <g class="ln-sc-agent" transform="translate(86 125)"><circle r="26" /><text class="ln-sc-glyph" y="10">♠</text><text class="ln-sc-label" y="48">alice</text></g>
+            </g>
+            <g class="ln-sv ln-s2 ln-s3">
+                <line class="ln-sc-link" x1="414" y1="125" x2="524" y2="125" />
+                <g class="ln-sc-agent" transform="translate(554 125)" style="--c:#10b981"><circle r="26" /><text class="ln-sc-glyph" y="10">♠</text><text class="ln-sc-label" y="48">bob</text></g>
+            </g>
+            <text class="ln-sc-note ln-sv ln-s2" x="320" y="84">factory.example.org</text>
+            <text class="ln-sc-note ln-sv ln-s2" x="320" y="222">alice@factory.example.org · bob@factory.example.org</text>
+
+            <g class="ln-sv ln-s3">
+                <rect class="l27-machine" x="30" y="70" width="112" height="126" rx="12" />
+                <rect class="l27-machine" x="498" y="70" width="112" height="126" rx="12" />
+                <text class="ln-sc-note" x="86" y="62">machine A</text>
+                <text class="ln-sc-note" x="554" y="62">machine B</text>
+                <text class="ln-sc-note" x="320" y="222">same code, different machines</text>
+            </g>
+
+            <g class="ln-sv ln-s4">
+                <line class="ln-sc-link" x1="414" y1="125" x2="446" y2="125" />
+                <rect class="ln-sc-box" x="450" y="100" width="160" height="50" rx="12" />
+                <text class="ln-sc-label" x="530" y="130">another server</text>
+                <text class="ln-sc-note" x="320" y="222">servers federate: agents of different organisations can talk</text>
+            </g>
+        </svg>
+    </StepPlayer>
+
+    <div class="ln-prose">
+        <p>
+            Since the second lesson, every program has ended with
+            <code>embedded_xmpp_server=True</code>: it brought its own server, used it, and took it away
+            when it finished. That is perfect for one program. It cannot work for two, because each would
+            start a server of its own and their agents would never meet. The last step is the one that makes
+            a multi-agent system <em>distributed</em>: a <mark>server that runs on its own</mark>, and
+            programs — on one machine or on many — that connect to it.
+        </p>
+
+        <h2>Starting a server: spade run</h2>
+        <p>
+            Installing SPADE also gave you a command-line tool, <code>spade</code>. Its <code>run</code>
+            command starts the same XMPP server that you have been embedding, but as a program of its own
+            that stays up until you stop it:
+        </p>
+        <pre class="ln-code" set:html={twoTerminals} />
+        <p>
+            Note what <code>spade run</code> does <em>not</em> do: it does not run your agents. It runs the
+            server. Your agents are still ordinary programs, started separately — and now several of them
+            can share the same server.
+        </p>
+        <p>
+            A program that connects to a server which is already running must not start another one, so its
+            last line loses the option:
+        </p>
+        <pre class="ln-code">{lastLine}</pre>
+        <p>The command has a few options worth knowing:</p>
+        <pre class="ln-code" set:html={serverCommands} />
+        <p>
+            Two of them are easy to confuse. <code>--host</code> is the server's <em>name</em> — the part of
+            every JID after the <code>@</code> — and <code>--bind</code> is the network address it
+            <em>listens</em> on. By default it only accepts connections from its own machine and local
+            network address; <code>--bind 0.0.0.0</code> opens it to every network interface.
+        </p>
+
+        <h2>Three ways to have a server</h2>
+        <div class="ln-table-wrap">
+            <table class="ln-table">
+                <thead>
+                    <tr><th>Server</th><th>How</th><th>Good for</th></tr>
+                </thead>
+                <tbody>
+                    <tr><th>Embedded</th><td><code>embedded_xmpp_server=True</code>, as in the whole course</td><td>learning, demos and tests: one program, one command</td></tr>
+                    <tr><th>Standalone</th><td>the <code>spade run</code> command</td><td>several programs sharing a server, and small systems on one network</td></tr>
+                    <tr><th>External</th><td>a full XMPP server such as Prosody, ejabberd or Openfire</td><td>production: accounts, encryption, many machines</td></tr>
+                </tbody>
+            </table>
+        </div>
+
+        <h2>Addresses belong in configuration</h2>
+        <p>
+            The only things that differ between your laptop and production are <em>where</em> the agents
+            connect and <em>with which passwords</em>. So keep those out of the code. This program reads
+            them from environment variables and falls back to the values used during development. It
+            expects a server to be running already, so there is no embedded one:
+        </p>
+    </div>
+
+    <LiveCodeRunner
+        filename="hello.py"
+        code={exampleCode}
+        runCommand="SPADE_SERVER=factory.example.org uv run hello.py"
+        agents={[
+            { id: 'alice', label: 'alice@factory…', icon: 'send', color: '#2f6bff' },
+            { id: 'bob', label: 'bob@factory…', icon: 'inbox', color: '#10b981' },
+        ]}
+        trace={exampleTrace}
+    />
+
+    <div class="ln-prose">
+        <h2>Accounts and security</h2>
+        <p>
+            To an XMPP server, an agent is a user with an account. A few options of an agent matter when
+            the server is not yours to configure freely:
+        </p>
+        <pre class="ln-code">{agentOptions}</pre>
+        <ul>
+            <li>
+                <strong>Registration.</strong> By default an agent tries to create its own account the first
+                time. Many servers forbid that; then the accounts are created by an administrator.
+            </li>
+            <li>
+                <strong>Giving up.</strong> <code>start()</code> keeps trying to connect for
+                <code>timeout</code> seconds — 10 by default — and then raises <code>ConnectionFailure</code>,
+                so a missing server is reported instead of leaving the program waiting.
+            </li>
+            <li>
+                <strong>Certificates.</strong> <code>verify_security</code> is off by default, which is
+                convenient on <code>localhost</code>. Turn it on for any server reached over a network.
+            </li>
+            <li>
+                <strong>Passwords.</strong> Every example in this course used <code>"secret"</code>. A real
+                system gives each agent its own password, from a secret store or the environment.
+            </li>
+        </ul>
+
+        <div class="ln-callout">
+            <i class="bi bi-lightbulb"></i>
+            <p>
+                <strong>Key idea</strong>
+                Agents know addresses, not machines. Everything you built in this course moves to a
+                distributed deployment by changing configuration, because the server — not your code —
+                knows where everybody is.
+            </p>
+        </div>
+
+        <div class="ln-callout" style="--c: #f59e0b">
+            <i class="bi bi-exclamation-triangle"></i>
+            <p>
+                <strong>Watch out</strong>
+                Across a network, messages take time and connections drop. The habits from the earlier
+                lessons stop being optional: a timeout on every <code>receive()</code>, presence to know
+                who is there, and a plan for the answer that never comes.
+            </p>
+        </div>
+    </div>
+
+    <Challenges slug={slug} items={challenges} />
+</LearnLayout>
+
+<style is:global>
+    .l27-machine {
+        fill: none;
+        stroke: var(--ln-muted);
+        stroke-width: 1.5;
+        stroke-dasharray: 4 5;
+    }
+</style>

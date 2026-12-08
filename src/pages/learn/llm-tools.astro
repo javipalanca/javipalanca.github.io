@@ -1,0 +1,336 @@
+---
+import LearnLayout from '../../layouts/LearnLayout.astro';
+import StepPlayer from '../../components/learn/StepPlayer.astro';
+import SimulatedModelNote from '../../components/learn/SimulatedModelNote.astro';
+import Challenges from '../../components/learn/Challenges.astro';
+import type { Challenge } from '../../components/learn/Challenges.astro';
+import LiveCodeRunner from '../../components/LiveCodeRunner.astro';
+import type { TraceStep } from '../../components/LiveCodeRunner.astro';
+
+const slug = 'llm-tools';
+const out = (text: string): TraceStep => ({ kind: 'print', text });
+
+const captions = [
+    'A model only produces text. It cannot look up today\'s weather, query your database or switch on a light.',
+    'A <strong>tool</strong> is one of your Python functions plus a description of it: a name, what it does, and the parameters it takes.',
+    'When a question needs the tool, the model does not answer. It <strong>asks for a call</strong>, with arguments — and the agent runs your function.',
+    'The result goes back to the model, which uses it to write the final answer.',
+];
+
+const imports = `import spade
+from spade_llm import ChatAgent, LLMAgent, LLMProvider, tool
+
+`;
+
+const mainFor = (toolsLine: string, question: string) => `
+
+def show(text, sender):
+    print("assistant:", text)
+
+
+async def main():
+    assistant = LLMAgent(
+        jid="assistant@localhost",
+        password="secret",
+        provider=LLMProvider(model="ollama/llama3.1:8b"),
+        system_prompt="You are a helpful assistant. Use your tools when you need them.",
+${toolsLine}    )
+    user = ChatAgent("user@localhost", "secret", target_agent_jid="assistant@localhost", display_callback=show)
+
+    await assistant.start()
+    await user.start()
+
+    await user.ask("${question}")
+
+    await user.stop()
+    await assistant.stop()
+
+
+if __name__ == "__main__":
+    spade.run(main(), embedded_xmpp_server=True)
+`;
+
+const weatherTool = `TEMPERATURES = {"Madrid": 21, "Oslo": 4}
+
+
+@tool
+def get_weather(city: str) -> str:
+    \"\"\"Get the current weather in a city.
+
+    Args:
+        city: Name of the city.
+    \"\"\"
+    return f"It is {TEMPERATURES[city]} degrees in {city}."
+`;
+
+const exampleCode = (imports + weatherTool + mainFor('        tools=[get_weather],\n', 'What is the weather in Oslo?')).trimEnd();
+
+const schema = `{
+  "name": "get_weather",
+  "description": "Get the current weather in a city.",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "city": {"type": "string", "description": "Name of the city."}
+    },
+    "required": ["city"]
+  }
+}`;
+
+const lowLevel = `from spade_llm import LLMTool
+
+weather_tool = LLMTool(
+    name="get_weather",
+    description="Get the current weather in a city",
+    parameters={
+        "type": "object",
+        "properties": {"city": {"type": "string", "description": "Name of the city"}},
+        "required": ["city"],
+    },
+    func=get_weather_function,
+)`;
+
+const exampleTrace: TraceStep[] = [
+    { kind: 'cmd', text: 'uv run weather.py' },
+    { kind: 'msg', dir: 'out', text: 'user.ask("What is the weather in Oslo?")' },
+    { kind: 'sys', text: 'model asks for: get_weather(city="Oslo")' },
+    { kind: 'sys', text: 'agent runs it → "It is 4 degrees in Oslo."' },
+    { kind: 'msg', dir: 'in', text: 'It is 4 degrees in Oslo.' },
+    out('assistant: It is 4 degrees in Oslo.'),
+];
+
+const attachProgram = (toolsLine: string) =>
+    imports + weatherTool + mainFor(toolsLine, 'What is the weather in Madrid?');
+
+const addProgram = (fn: string, toolsLine: string) =>
+    imports + '\n' + fn + mainFor(toolsLine, 'Please add 19 and 23.');
+
+const addPlain = `def add(a, b):
+    return a + b
+`;
+
+const addTool = `@tool
+def add(a: int, b: int) -> int:
+    \"\"\"Add two numbers.\"\"\"
+    return a + b
+`;
+
+const challenges: Challenge[] = [
+    {
+        type: 'code',
+        id: 'attach',
+        prompt: 'The weather tool is fully defined, but the assistant cannot answer the question, because it was never <strong>given</strong> the tool. Give it to the agent.',
+        filename: 'weather.py',
+        command: 'uv run weather.py',
+        starter: attachProgram('        # The agent has no tools yet\n'),
+        solution: attachProgram('        tools=[get_weather],\n'),
+        expected: ['assistant: It is 21 degrees in Madrid.'],
+        hint: 'LLMAgent takes a tools argument: a list of tools, such as the functions decorated with @tool.',
+    },
+    {
+        type: 'choice',
+        id: 'who-runs',
+        prompt: 'The model decides that it needs <code>get_weather(city="Oslo")</code>. Where is that function actually executed?',
+        options: [
+            'Inside the model, on the provider\'s servers.',
+            'In your agent\'s Python process: the model only asks for the call.',
+            'In the agent that sent the question.',
+            'On the XMPP server, which forwards the result.',
+        ],
+        answer: 1,
+        explain: 'The model never runs anything. It replies with the name of a tool and the arguments it wants, the <code>LLMAgent</code> calls your function with them, and the result is sent back to the model as more text. That is why a tool can reach anything your program can: files, databases, devices, other agents.',
+        hint: 'A model only produces text. So what can it do when it "calls" a tool?',
+    },
+    {
+        type: 'code',
+        id: 'define',
+        prompt: 'There is an <code>add(a, b)</code> function, but the assistant cannot use it to do the sum. Turn it into a tool with <code>@tool</code> — with <strong>integer</strong> parameters and a one-line docstring that says what it does — and give it to the agent.',
+        filename: 'calculator.py',
+        command: 'uv run calculator.py',
+        starter: addProgram(addPlain, '        # Give the agent its tools\n'),
+        solution: addProgram(addTool, '        tools=[add],\n'),
+        expected: ['assistant: 42'],
+        checks: [
+            {
+                pattern: String.raw`@tool\s*\n\s*def\s+add\s*\(\s*a\s*:\s*int\s*,\s*b\s*:\s*int\s*\)`,
+                message: 'Decorate add with @tool and give both parameters a type: def add(a: int, b: int).',
+            },
+        ],
+        hint: 'Put @tool on the line above def, write the types in the signature (def add(a: int, b: int) -> int:), add a docstring that says "Add two numbers." and pass tools=[add] to the LLMAgent.',
+    },
+];
+---
+
+<LearnLayout
+    slug={slug}
+    description="Give a SPADE-LLM agent tools: turn Python functions into tools with @tool, let the model ask for them and see how the result becomes the answer. With runnable Python challenges."
+>
+    <StepPlayer captions={captions}>
+        <svg class="ln-scene" viewBox="0 0 640 250" role="img" aria-label="Animation: a model that cannot answer a question about the weather, a tool described to it, the model asking for the tool, and the result coming back.">
+            <line class="ln-sc-link" x1="204" y1="150" x2="436" y2="150" />
+
+            <rect class="ln-sc-box" x="60" y="126" width="140" height="48" rx="12" />
+            <text class="ln-sc-label" x="130" y="155">model</text>
+
+            <g class="ln-sv ln-s2 ln-s3 ln-s4">
+                <rect class="ln-sc-box" x="440" y="126" width="160" height="48" rx="12" />
+                <text class="ln-sc-label" x="520" y="155">get_weather()</text>
+            </g>
+
+            <g class="ln-sv ln-s1">
+                <text class="ln-sc-label" x="320" y="60">"What is the weather in Oslo?"</text>
+                <text class="ln-sc-note" x="130" y="200">it can only guess</text>
+            </g>
+
+            <g class="ln-sv ln-s2">
+                <rect class="ln-sc-box" x="170" y="18" width="300" height="84" rx="12" />
+                <text class="ln-sc-label" x="320" y="42">LLMTool</text>
+                <text class="ln-sc-note" x="320" y="62">name = "get_weather"</text>
+                <text class="ln-sc-note" x="320" y="80">parameters: city (string)</text>
+                <text class="ln-sc-note" x="520" y="200">your Python function</text>
+            </g>
+
+            <g class="ln-sv ln-s3">
+                <circle class="ln-sc-packet l13-go" cx="210" cy="150" r="7" />
+                <rect class="ln-sc-box ln-sc-box-on" x="190" y="60" width="260" height="34" rx="17" />
+                <text class="ln-sc-on-text" x="320" y="82">get_weather(city="Oslo")</text>
+                <text class="ln-sc-note" x="320" y="200">the model asks · the agent runs it</text>
+            </g>
+
+            <g class="ln-sv ln-s4">
+                <circle class="ln-sc-packet l13-back" cx="430" cy="150" r="7" />
+                <text class="ln-sc-label" x="320" y="82">"It is 4 degrees in Oslo."</text>
+                <text class="ln-sc-note" x="320" y="200">the result goes back into the prompt</text>
+            </g>
+        </svg>
+    </StepPlayer>
+
+    <div class="ln-prose">
+        <p>
+            A language model knows what it read during training and what is in its prompt. It does not know
+            what the weather is today, what is in your database, or the result of a sum it has never seen —
+            and when it does not know, it tends to make something up. <mark>Tools</mark> are how you give
+            it access to facts and actions: you lend the model a few of your functions.
+        </p>
+
+        <SimulatedModelNote
+            rules={[
+                'It asks for a tool when the question shares a word with the tool\'s name or description.',
+                'It fills the parameters with the numbers, quoted texts and capitalised names it finds in the question.',
+                'Once the tool has run, it answers with the tool\'s result, unchanged.',
+            ]}
+        />
+
+        <h2>Describing a function</h2>
+        <p>
+            The model cannot read your code, so each tool comes with a description that it <em>can</em>
+            read: a name, what the tool does, and its parameters as a JSON Schema. You do not have to write
+            that description. Put <code>@tool</code> on an ordinary Python function and SPADE-LLM builds
+            it from the function itself:
+        </p>
+        <div class="ln-table-wrap">
+            <table class="ln-table">
+                <thead>
+                    <tr><th>In the function</th><th>Becomes</th></tr>
+                </thead>
+                <tbody>
+                    <tr><th>its name</th><td>the name of the tool</td></tr>
+                    <tr><th>the first lines of the docstring</th><td>what the tool does</td></tr>
+                    <tr><th>the type hints</th><td>the type of each parameter</td></tr>
+                    <tr><th>the <code>Args:</code> section of the docstring</th><td>what each parameter means</td></tr>
+                    <tr><th>parameters without a default</th><td>the required ones</td></tr>
+                </tbody>
+            </table>
+        </div>
+        <p>
+            The type hints do a second job: before calling your function, the agent checks the arguments
+            that the model sent against them. If they are wrong, the model gets the error and can try
+            again — your function never sees them.
+        </p>
+    </div>
+
+    <LiveCodeRunner
+        filename="weather.py"
+        code={exampleCode}
+        runCommand="uv run weather.py"
+        agents={[
+            { id: 'user', label: 'user@localhost', icon: 'person', color: '#2f6bff' },
+            { id: 'assistant', label: 'assistant@localhost', icon: 'stars', color: '#8b5cf6' },
+        ]}
+        trace={exampleTrace}
+    />
+
+    <div class="ln-prose">
+        <p>For <code>get_weather</code>, this is the description that the model receives:</p>
+        <pre class="ln-code">{schema}</pre>
+
+        <h2>The loop behind one answer</h2>
+        <p>The user sent one message and got one reply, but the agent spoke to the model twice:</p>
+        <ol>
+            <li>The agent sends the question to the model, together with the descriptions of its tools.</li>
+            <li>The model replies with a <strong>tool call</strong> instead of text: the name of a tool and the arguments.</li>
+            <li>The agent runs your function with those arguments and adds the result to the conversation.</li>
+            <li>The model, now with the result in front of it, writes the answer.</li>
+        </ol>
+        <p>
+            The model may ask for several tools before it answers — even several at once, which the agent
+            then runs at the same time. A result that is not text, such as a number or a dictionary, is sent
+            to the model as JSON. And if a question needs no tool, the model answers directly, as in the
+            previous lesson.
+        </p>
+
+        <h2>The long way: LLMTool</h2>
+        <p>
+            <code>@tool</code> is built on a lower-level class, <code>LLMTool</code>, where you write the
+            schema yourself. You will meet it in older code, and it is still useful when the description
+            cannot come from a Python function:
+        </p>
+        <pre class="ln-code">{lowLevel}</pre>
+
+        <div class="ln-callout">
+            <i class="bi bi-lightbulb"></i>
+            <p>
+                <strong>Key idea</strong>
+                The model chooses; your code acts. The only thing the model ever sees of a tool is its
+                name, its description and its parameters — so a clear description is what makes a tool
+                get used at the right moment.
+            </p>
+        </div>
+
+        <div class="ln-callout" style="--c: #f59e0b">
+            <i class="bi bi-exclamation-triangle"></i>
+            <p>
+                <strong>Watch out</strong>
+                The arguments are written by the model, from text that somebody else sent. Treat them like
+                any outside input: check them inside the function before doing anything that cannot be
+                undone.
+            </p>
+        </div>
+    </div>
+
+    <Challenges slug={slug} items={challenges} />
+</LearnLayout>
+
+<style is:global>
+    .l13-go {
+        animation: l13Go 1.8s ease-in-out infinite;
+    }
+
+    .l13-back {
+        animation: l13Back 1.8s ease-in-out infinite;
+    }
+
+    @keyframes l13Go {
+        0% { transform: translateX(0); opacity: 0; }
+        10% { opacity: 1; }
+        85% { transform: translateX(220px); opacity: 1; }
+        100% { transform: translateX(220px); opacity: 0; }
+    }
+
+    @keyframes l13Back {
+        0% { transform: translateX(0); opacity: 0; }
+        10% { opacity: 1; }
+        85% { transform: translateX(-220px); opacity: 1; }
+        100% { transform: translateX(-220px); opacity: 0; }
+    }
+</style>

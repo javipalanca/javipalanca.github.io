@@ -1,0 +1,400 @@
+---
+import LearnLayout from '../../layouts/LearnLayout.astro';
+import StepPlayer from '../../components/learn/StepPlayer.astro';
+import Challenges from '../../components/learn/Challenges.astro';
+import type { Challenge } from '../../components/learn/Challenges.astro';
+import LiveCodeRunner from '../../components/LiveCodeRunner.astro';
+import type { TraceStep } from '../../components/LiveCodeRunner.astro';
+
+const slug = 'fsm';
+const out = (text: string): TraceStep => ({ kind: 'print', text });
+
+const captions = [
+    'A <strong>finite state machine</strong> is a behaviour made of states. The agent is in exactly one of them at a time, beginning with the one marked <code>initial</code>.',
+    'Each state is a small behaviour. Its <code>run()</code> does that state\'s work and then <strong>names the next state</strong>.',
+    'Only the <strong>transitions you declared</strong> are allowed. Trying to jump anywhere else is an error, not a shortcut.',
+    'A state that names no successor is <strong>final</strong>: when it finishes, the whole machine finishes.',
+];
+
+const lights = [
+    { x: 120, label: 'red', color: '#ef4444', steps: 'ln-s1' },
+    { x: 320, label: 'green', color: '#10b981', steps: 'ln-s2 ln-s3' },
+    { x: 520, label: 'yellow', color: '#d97706', steps: 'ln-s4' },
+];
+
+const exampleCode = `import asyncio
+import spade
+from spade.agent import Agent
+from spade.behaviour import FSMBehaviour, State
+
+RED, GREEN, YELLOW = "red", "green", "yellow"
+
+
+class Red(State):
+    async def run(self):
+        print("RED: stop")
+        await asyncio.sleep(1)
+        self.set_next_state(GREEN)
+
+
+class Green(State):
+    async def run(self):
+        print("GREEN: go")
+        await asyncio.sleep(1)
+        self.set_next_state(YELLOW)
+
+
+class Yellow(State):
+    async def run(self):
+        print("YELLOW: slow down")
+
+
+class LightFSM(FSMBehaviour):
+    async def on_end(self):
+        print("light switched off")
+        await self.agent.stop()
+
+
+class LightAgent(Agent):
+    async def setup(self):
+        fsm = LightFSM()
+        fsm.add_state(name=RED, state=Red(), initial=True)
+        fsm.add_state(name=GREEN, state=Green())
+        fsm.add_state(name=YELLOW, state=Yellow())
+        fsm.add_transition(source=RED, dest=GREEN)
+        fsm.add_transition(source=GREEN, dest=YELLOW)
+        self.add_behaviour(fsm)
+
+
+async def main():
+    agent = LightAgent("light@localhost", "secret")
+    await agent.start()
+    await spade.wait_until_finished(agent)
+
+
+if __name__ == "__main__":
+    spade.run(main(), embedded_xmpp_server=True)`;
+
+const exampleTrace: TraceStep[] = [
+    { kind: 'cmd', text: 'uv run light_agent.py' },
+    out('RED: stop'),
+    { kind: 'sys', text: 'red → green' },
+    out('GREEN: go'),
+    { kind: 'sys', text: 'green → yellow' },
+    out('YELLOW: slow down'),
+    { kind: 'sys', text: 'yellow names no next state: final' },
+    out('light switched off'),
+];
+
+const lightHead = `import spade
+from spade.agent import Agent
+from spade.behaviour import FSMBehaviour, State
+
+RED, GREEN, YELLOW = "red", "green", "yellow"
+
+
+class Red(State):
+    async def run(self):
+        print("RED")
+        self.set_next_state(GREEN)
+
+
+class Green(State):
+    async def run(self):
+        print("GREEN")
+        self.set_next_state(YELLOW)
+
+
+class Yellow(State):
+    async def run(self):
+        print("YELLOW")
+
+
+class LightFSM(FSMBehaviour):
+    async def on_end(self):
+        print("light switched off")
+        await self.agent.stop()
+
+
+class LightAgent(Agent):
+    async def setup(self):
+        fsm = LightFSM()
+        fsm.add_state(name=RED, state=Red(), initial=True)
+        fsm.add_state(name=GREEN, state=Green())
+        fsm.add_state(name=YELLOW, state=Yellow())
+        fsm.add_transition(source=RED, dest=GREEN)
+`;
+const lightTail = `        self.add_behaviour(fsm)
+
+
+async def main():
+    agent = LightAgent("light@localhost", "secret")
+    await agent.start()
+    await spade.wait_until_finished(agent)
+
+
+if __name__ == "__main__":
+    spade.run(main(), embedded_xmpp_server=True)
+`;
+
+const shopHead = `import spade
+from spade.agent import Agent
+from spade.behaviour import FSMBehaviour, State
+
+CHECK, SHIP, REJECT = "check", "ship", "reject"
+
+
+class Check(State):
+    async def run(self):
+        print("checking stock:", self.agent.stock)
+`;
+const shopTail = `
+
+class Ship(State):
+    async def run(self):
+        print("order shipped")
+
+
+class Reject(State):
+    async def run(self):
+        print("order rejected")
+
+
+class OrderFSM(FSMBehaviour):
+    async def on_end(self):
+        await self.agent.stop()
+
+
+class ShopAgent(Agent):
+    async def setup(self):
+        self.stock = 0
+        fsm = OrderFSM()
+        fsm.add_state(name=CHECK, state=Check(), initial=True)
+        fsm.add_state(name=SHIP, state=Ship())
+        fsm.add_state(name=REJECT, state=Reject())
+        fsm.add_transition(source=CHECK, dest=SHIP)
+        fsm.add_transition(source=CHECK, dest=REJECT)
+        self.add_behaviour(fsm)
+
+
+async def main():
+    agent = ShopAgent("shop@localhost", "secret")
+    await agent.start()
+    await spade.wait_until_finished(agent)
+
+
+if __name__ == "__main__":
+    spade.run(main(), embedded_xmpp_server=True)
+`;
+
+const challenges: Challenge[] = [
+    {
+        type: 'code',
+        id: 'transition',
+        prompt: 'This traffic light goes from red to green and then gives up. Run it, read the message, and declare the transition that is missing.',
+        filename: 'light_agent.py',
+        command: 'uv run light_agent.py',
+        starter: lightHead + '        # One transition is missing here\n' + lightTail,
+        solution: lightHead + '        fsm.add_transition(source=GREEN, dest=YELLOW)\n' + lightTail,
+        expected: ['RED', 'GREEN', 'YELLOW', 'light switched off'],
+        hint: 'Green asks to go to YELLOW, but the machine only knows the transition from RED to GREEN. Add one more add_transition().',
+    },
+    {
+        type: 'choice',
+        id: 'final',
+        prompt: 'How does an <code>FSMBehaviour</code> come to an end by itself?',
+        options: [
+            'When every state has run exactly once.',
+            'When the current state finishes without naming a next state.',
+            'When it reaches the state that was added last.',
+            'It cannot: an FSM always has to be killed from outside.',
+        ],
+        answer: 1,
+        explain: 'A state that does not call <code>set_next_state()</code> is a final state. After it runs, the machine finishes and its <code>on_end()</code> is called.',
+        hint: 'Compare Yellow with Red and Green in the example. What does it not do?',
+    },
+    {
+        type: 'code',
+        id: 'branch',
+        prompt: 'This shop ships every order, even with nothing in stock. Make <code>Check</code> choose: go to <code>SHIP</code> only if there is stock, otherwise go to <code>REJECT</code>.',
+        filename: 'shop_agent.py',
+        command: 'uv run shop_agent.py',
+        starter: shopHead + '        # Go to SHIP only if there is stock; otherwise go to REJECT\n        self.set_next_state(SHIP)\n' + shopTail,
+        solution: shopHead + '        if self.agent.stock > 0:\n            self.set_next_state(SHIP)\n        else:\n            self.set_next_state(REJECT)\n' + shopTail,
+        expected: ['checking stock: 0', 'order rejected'],
+        checks: [
+            {
+                pattern: String.raw`self\.stock\s*=\s*0`,
+                message: 'Leave the stock at 0 — the fix belongs in the Check state.',
+            },
+            {
+                pattern: String.raw`set_next_state\(\s*SHIP\s*\)`,
+                message: 'Orders should still be shipped when there is stock: keep a path to SHIP.',
+            },
+        ],
+        hint: 'A state can decide where to go with a plain if/else, as long as both destinations were declared as transitions. The stock is in self.agent.stock.',
+    },
+];
+---
+
+<LearnLayout
+    slug={slug}
+    description="Model step-by-step agent logic with SPADE's FSMBehaviour: states, transitions, branching and final states, explained with a traffic light and runnable Python challenges."
+>
+    <StepPlayer captions={captions}>
+        <svg class="ln-scene" viewBox="0 0 640 250" role="img" aria-label="Animation: a three-state machine — red, green and yellow — moving from state to state along declared transitions.">
+            <defs>
+                <marker id="l7-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+                    <path class="l7-head" d="M0 0 L10 5 L0 10 z" />
+                </marker>
+            </defs>
+
+            <line class="l7-edge" x1="182" y1="140" x2="256" y2="140" marker-end="url(#l7-arrow)" />
+            <line class="l7-edge" x1="382" y1="140" x2="456" y2="140" marker-end="url(#l7-arrow)" />
+
+            {lights.map((s) => (
+                <g>
+                    <rect class="ln-sc-box" x={s.x - 60} y="122" width="120" height="36" rx="18" />
+                    <text class="ln-sc-label" x={s.x} y="145">{s.label}</text>
+                    <g class={`ln-sv ${s.steps}`}>
+                        <rect x={s.x - 60} y="122" width="120" height="36" rx="18" style={`fill:${s.color}`} />
+                        <text class="ln-sc-on-text" x={s.x} y="145">{s.label}</text>
+                    </g>
+                </g>
+            ))}
+
+            <g class="ln-sv ln-s3">
+                <path class="l7-forbidden" d="M120 116 C 200 40, 440 40, 520 116" />
+                <text class="l7-forbidden-text" x="320" y="50">✕ red → yellow was never declared</text>
+            </g>
+
+            <text class="ln-sc-note ln-sv ln-s1" x="120" y="190">initial=True</text>
+            <text class="ln-sc-note ln-sv ln-s2" x="320" y="190">set_next_state("yellow")</text>
+            <text class="ln-sc-note ln-sv ln-s4" x="520" y="190">no next state: final</text>
+        </svg>
+    </StepPlayer>
+
+    <div class="ln-prose">
+        <p>
+            Some jobs are a sequence of stages: wait for an order, check it, ship it. You could write that as
+            one long <code>run()</code> full of flags and <code>if</code>s, but it gets hard to follow fast. A
+            <mark>finite state machine</mark> — FSM for short — lets you write each stage separately and state
+            plainly which stage may follow which.
+        </p>
+
+        <h2>Three ingredients</h2>
+        <ul>
+            <li>
+                <strong>States.</strong> Each is a class that extends <code>State</code>, with a
+                <code>run()</code> like any behaviour. Before it ends, it calls
+                <code>self.set_next_state(...)</code> to say where to go.
+            </li>
+            <li>
+                <strong>Transitions.</strong> The list of allowed moves, declared with
+                <code>add_transition(source, dest)</code>.
+            </li>
+            <li>
+                <strong>The machine.</strong> An <code>FSMBehaviour</code> that holds both. You register every
+                state under a name, mark one as <code>initial</code>, and add the machine to the agent like any
+                other behaviour.
+            </li>
+        </ul>
+        <p>Here is a traffic light that runs through its three colours once:</p>
+    </div>
+
+    <LiveCodeRunner
+        filename="light_agent.py"
+        code={exampleCode}
+        runCommand="uv run light_agent.py"
+        agents={[{ id: 'light', label: 'light@localhost', icon: 'stoplights', color: '#06b6d4' }]}
+        trace={exampleTrace}
+    />
+
+    <div class="ln-prose">
+        <h2>Names, not classes</h2>
+        <p>
+            States refer to each other by <mark>name</mark> — plain strings — never by class. That is why the
+            example starts by putting the names in constants: a typo in <code>"gren"</code> would only show
+            up when the machine tries to go there, while a typo in <code>GREN</code> fails immediately.
+        </p>
+
+        <h2>Transitions are a safety net</h2>
+        <p>
+            It may seem redundant to call <code>set_next_state(GREEN)</code> <em>and</em> declare
+            <code>add_transition(RED, GREEN)</code>. The second one is the design; the first is what the code
+            actually does. When they disagree, the machine stops with an error instead of silently wandering
+            into a state it was never meant to reach.
+        </p>
+
+        <div class="ln-callout">
+            <i class="bi bi-lightbulb"></i>
+            <p>
+                <strong>Key idea</strong>
+                A state decides its successor at run time, so it can branch: check something, then call
+                <code>set_next_state()</code> with one name or another. Each possible destination needs its own
+                declared transition.
+            </p>
+        </div>
+
+        <h2>How a machine ends</h2>
+        <p>
+            <code>Yellow</code> never calls <code>set_next_state()</code>, which makes it a
+            <mark>final state</mark>: once it has run, the FSM is finished. The machine is a behaviour like
+            any other, so it has <code>on_start()</code> and <code>on_end()</code> too — here
+            <code>on_end()</code> stops the agent — and you can <code>join()</code> it or <code>kill()</code>
+            it from outside.
+        </p>
+
+        <div class="ln-callout" style="--c: var(--secondary-color)">
+            <i class="bi bi-info-circle"></i>
+            <p>
+                <strong>Good to know</strong>
+                A state may also go back to an earlier state, or to itself, to form a loop. Just declare
+                that transition as well: <code>add_transition(source=YELLOW, dest=RED)</code> would make
+                this light cycle forever.
+            </p>
+        </div>
+
+        <h2>In short</h2>
+        <div class="ln-table-wrap">
+            <table class="ln-table">
+                <thead>
+                    <tr><th>You write</th><th>To say</th></tr>
+                </thead>
+                <tbody>
+                    <tr><th><code>class Red(State)</code></th><td>what happens in a state</td></tr>
+                    <tr><th><code>add_state(name, state, initial)</code></th><td>this state exists, and whether the machine starts here</td></tr>
+                    <tr><th><code>add_transition(source, dest)</code></th><td>this move is allowed</td></tr>
+                    <tr><th><code>self.set_next_state(name)</code></th><td>where to go now</td></tr>
+                    <tr><th><em>nothing</em></th><td>this was the last state</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <Challenges slug={slug} items={challenges} />
+</LearnLayout>
+
+<style is:global>
+    .l7-edge {
+        stroke: var(--ln-muted);
+        stroke-width: 2;
+    }
+
+    .l7-head {
+        fill: var(--ln-muted);
+    }
+
+    .l7-forbidden {
+        fill: none;
+        stroke: #ef4444;
+        stroke-width: 2;
+        stroke-dasharray: 5 6;
+    }
+
+    .ln-scene text.l7-forbidden-text {
+        fill: #ef4444;
+        font-size: 12px;
+        font-weight: 600;
+    }
+</style>

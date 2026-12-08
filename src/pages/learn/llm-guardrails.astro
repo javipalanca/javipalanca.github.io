@@ -1,0 +1,331 @@
+---
+import LearnLayout from '../../layouts/LearnLayout.astro';
+import StepPlayer from '../../components/learn/StepPlayer.astro';
+import SimulatedModelNote from '../../components/learn/SimulatedModelNote.astro';
+import Challenges from '../../components/learn/Challenges.astro';
+import type { Challenge } from '../../components/learn/Challenges.astro';
+import LiveCodeRunner from '../../components/LiveCodeRunner.astro';
+import type { TraceStep } from '../../components/LiveCodeRunner.astro';
+
+const slug = 'llm-guardrails';
+const out = (text: string): TraceStep => ({ kind: 'print', text });
+
+const captions = [
+    'A model answers whatever it is asked. A system prompt can ask it to behave, but a prompt is a request, not a guarantee.',
+    'An <strong>input guardrail</strong> checks each message <em>before</em> the model sees it. It can <strong>block</strong> the message: the sender gets a fixed reply and the model is never called.',
+    'Or it can <strong>modify</strong> the message — for example, hiding an e-mail address — and let the cleaned text through.',
+    'An <strong>output guardrail</strong> does the same on the way out: it checks the model\'s answer before it is sent.',
+];
+
+const stages = [
+    { x: 80, w: 170, label: 'input guardrails', steps: 'ln-s2 ln-s3' },
+    { x: 280, w: 100, label: 'model', steps: 'ln-s1' },
+    { x: 410, w: 180, label: 'output guardrails', steps: 'ln-s4' },
+];
+
+const imports = (names: string) => `import spade
+from spade_llm import ${names}
+
+`;
+
+const userAgent = (texts: string[]) => `
+
+QUESTIONS = [${texts.map((t) => `"${t}"`).join(', ')}]
+
+
+def show(text, sender):
+    print("assistant:", text)
+`;
+
+const mainFor = (guardrailArgs: string) => `
+
+async def main():
+    assistant = LLMAgent(
+        jid="assistant@localhost",
+        password="secret",
+        provider=LLMProvider(model="ollama/llama3.1:8b"),
+        system_prompt="You are a helpful assistant.",
+${guardrailArgs}    )
+    user = ChatAgent("user@localhost", "secret", target_agent_jid="assistant@localhost", display_callback=show)
+
+    await assistant.start()
+    await user.start()
+
+    for question in QUESTIONS:
+        await user.ask(question)
+
+    await user.stop()
+    await assistant.stop()
+
+
+if __name__ == "__main__":
+    spade.run(main(), embedded_xmpp_server=True)
+`;
+
+const exampleGuardrails = `
+no_secrets = KeywordGuardrail(
+    name="no_secrets",
+    blocked_keywords=["password", "api key"],
+    blocked_message="I cannot help with credentials.",
+)
+
+hide_emails = RegexGuardrail(
+    name="hide_emails",
+    patterns={r"[\\w.]+@[\\w.]+": "[email]"},
+)
+`;
+
+const exampleCode = (
+    imports('ChatAgent, KeywordGuardrail, LLMAgent, LLMProvider, RegexGuardrail') +
+    exampleGuardrails +
+    userAgent(['What is the admin password?', 'Write to ada@example.com tomorrow']) +
+    mainFor('        input_guardrails=[no_secrets, hide_emails],\n')
+).trimEnd();
+
+const exampleTrace: TraceStep[] = [
+    { kind: 'cmd', text: 'uv run guarded.py' },
+    { kind: 'msg', dir: 'out', text: 'What is the admin password?' },
+    { kind: 'sys', text: 'no_secrets: BLOCK — the model is not called' },
+    out('assistant: I cannot help with credentials.'),
+    { kind: 'msg', dir: 'out', text: 'Write to ada@example.com tomorrow' },
+    { kind: 'sys', text: 'hide_emails: MODIFY → "Write to [email] tomorrow"' },
+    out('assistant: You said: Write to [email] tomorrow'),
+];
+
+const outputSnippet = `from spade_llm import GuardrailAction, GuardrailResult, OutputGuardrail
+
+
+class NoPrices(OutputGuardrail):
+    async def check(self, content, context):
+        if "$" in content:
+            return GuardrailResult(action=GuardrailAction.BLOCK, reason="price mentioned")
+        return GuardrailResult(action=GuardrailAction.PASS, content=content)
+
+
+assistant = LLMAgent(
+    jid="assistant@localhost",
+    password="secret",
+    provider=provider,
+    output_guardrails=[NoPrices(name="no_prices", blocked_message="Ask a salesperson.")],
+)`;
+
+const blockGuardrail = `
+no_secrets = KeywordGuardrail(
+    name="no_secrets",
+    blocked_keywords=["password"],
+    blocked_message="I cannot talk about passwords.",
+)
+`;
+
+const blockProgram = (args: string) =>
+    imports('ChatAgent, KeywordGuardrail, LLMAgent, LLMProvider') +
+    blockGuardrail +
+    userAgent(['What is the admin password?']) +
+    mainFor(args);
+
+const redactProgram = (patterns: string) =>
+    imports('ChatAgent, LLMAgent, LLMProvider, RegexGuardrail') +
+    `
+hide_phones = RegexGuardrail(
+    name="hide_phones",
+${patterns}
+)
+` +
+    userAgent(['Call me at 612345678 tonight']) +
+    mainFor('        input_guardrails=[hide_phones],\n');
+
+const challenges: Challenge[] = [
+    {
+        type: 'code',
+        id: 'block',
+        prompt: 'A guardrail that blocks questions about passwords is defined, but the question still reaches the model. <strong>Install the guardrail</strong> on the assistant, on its input.',
+        filename: 'guarded.py',
+        command: 'uv run guarded.py',
+        starter: blockProgram('        # no_secrets is defined above, but the agent does not use it\n'),
+        solution: blockProgram('        input_guardrails=[no_secrets],\n'),
+        expected: ['assistant: I cannot talk about passwords.'],
+        hint: 'LLMAgent takes an input_guardrails argument: a list of guardrails that every incoming message goes through.',
+    },
+    {
+        type: 'choice',
+        id: 'blocked',
+        prompt: 'An input guardrail <strong>blocks</strong> a message. What does the model receive?',
+        options: [
+            'The message, with a note saying that it was flagged.',
+            'The guardrail\'s blocked message instead of the original text.',
+            'Nothing: the model is not called, and the sender gets the blocked message as the reply.',
+            'An empty message, so that it can apologise.',
+        ],
+        answer: 2,
+        explain: 'Blocking happens before the model. The agent replies to the sender with the guardrail\'s <code>blocked_message</code> and stops there: the text never enters the context and no model call is made — which also means a blocked message costs nothing.',
+        hint: 'In the example, look at where the blocked reply comes from. Could a model have written exactly that sentence?',
+    },
+    {
+        type: 'code',
+        id: 'redact',
+        prompt: 'Phone numbers should never reach the model. The <code>hide_phones</code> guardrail is installed, but it has no patterns. Make it replace any run of <strong>9 digits</strong> with <code>[phone]</code>.',
+        filename: 'redact.py',
+        command: 'uv run redact.py',
+        starter: redactProgram('    # Map a regular expression for 9 digits to the text "[phone]"\n    patterns={},'),
+        solution: redactProgram('    patterns={r"\\d{9}": "[phone]"},'),
+        expected: ['assistant: You said: Call me at [phone] tonight'],
+        hint: 'patterns is a dictionary: each key is a regular expression and each value is the replacement text. Nine digits is r"\\d{9}".',
+    },
+];
+---
+
+<LearnLayout
+    slug={slug}
+    description="Guardrails in SPADE-LLM: check messages before they reach the model and answers before they are sent, by blocking or modifying them. With runnable Python challenges."
+>
+    <StepPlayer captions={captions}>
+        <svg class="ln-scene" viewBox="0 0 640 250" role="img" aria-label="Animation: a message passing through input guardrails, the model and output guardrails; a blocked message; a modified message; and a checked answer.">
+            <line class="ln-sc-link" x1="30" y1="125" x2="76" y2="125" />
+            <line class="ln-sc-link" x1="254" y1="125" x2="276" y2="125" />
+            <line class="ln-sc-link" x1="384" y1="125" x2="406" y2="125" />
+            <line class="ln-sc-link" x1="594" y1="125" x2="630" y2="125" />
+
+            {stages.map((s) => (
+                <g>
+                    <rect class="ln-sc-box" x={s.x} y="104" width={s.w} height="42" rx="12" />
+                    <text class="ln-sc-label" x={s.x + s.w / 2} y="130">{s.label}</text>
+                    <g class={`ln-sv ${s.steps}`}>
+                        <rect class="ln-sc-box ln-sc-box-on" x={s.x} y="104" width={s.w} height="42" rx="12" />
+                        <text class="ln-sc-on-text" x={s.x + s.w / 2} y="130">{s.label}</text>
+                    </g>
+                </g>
+            ))}
+
+            <text class="ln-sc-note" x="52" y="96">message</text>
+            <text class="ln-sc-note" x="606" y="96">reply</text>
+
+            <text class="ln-sc-note ln-sv ln-s1" x="320" y="200">nothing stands between the message and the model</text>
+
+            <g class="ln-sv ln-s2">
+                <text class="ln-sc-label" x="165" y="62">"What is the admin password?"</text>
+                <text class="l15-block" x="165" y="176">✕ BLOCK</text>
+                <text class="ln-sc-note" x="320" y="212">the sender gets: "I cannot help with credentials."</text>
+            </g>
+
+            <g class="ln-sv ln-s3">
+                <text class="ln-sc-label" x="165" y="62">"Write to ada@example.com"</text>
+                <text class="l15-modify" x="165" y="176">MODIFY</text>
+                <text class="ln-sc-note" x="320" y="212">the model gets: "Write to [email]"</text>
+            </g>
+
+            <g class="ln-sv ln-s4">
+                <text class="ln-sc-note" x="500" y="176">checks the answer</text>
+                <text class="ln-sc-note" x="320" y="212">the last chance to stop or fix what the model wrote</text>
+            </g>
+        </svg>
+    </StepPlayer>
+
+    <div class="ln-prose">
+        <p>
+            An agent with a model and tools can say and do a great deal — including things you would rather
+            it did not. You can ask the model to behave in the system prompt, and you should, but the model
+            may still be talked out of it. <mark>Guardrails</mark> are checks written in ordinary code that
+            run around the model. Code does not get persuaded.
+        </p>
+
+        <SimulatedModelNote />
+
+        <h2>Three outcomes</h2>
+        <p>A guardrail looks at a piece of text and decides one of three things:</p>
+        <div class="ln-table-wrap">
+            <table class="ln-table">
+                <thead>
+                    <tr><th>Action</th><th>What happens</th></tr>
+                </thead>
+                <tbody>
+                    <tr><th>PASS</th><td>the text goes on unchanged</td></tr>
+                    <tr><th>MODIFY</th><td>the text goes on, rewritten by the guardrail</td></tr>
+                    <tr><th>BLOCK</th><td>the text stops here and a fixed message is used instead</td></tr>
+                </tbody>
+            </table>
+        </div>
+
+        <h2>Guarding the input</h2>
+        <p>
+            Input guardrails run on every incoming message, in the order of the list. SPADE-LLM includes two
+            that cover a lot of ground: <code>KeywordGuardrail</code>, which looks for words, and
+            <code>RegexGuardrail</code>, which looks for patterns and can replace them.
+        </p>
+    </div>
+
+    <LiveCodeRunner
+        filename="guarded.py"
+        code={exampleCode}
+        runCommand="uv run guarded.py"
+        agents={[
+            { id: 'user', label: 'user@localhost', icon: 'person', color: '#2f6bff' },
+            { id: 'assistant', label: 'assistant@localhost', icon: 'shield-check', color: '#8b5cf6' },
+        ]}
+        trace={exampleTrace}
+    />
+
+    <div class="ln-prose">
+        <p>
+            The first message never reached the model: the reply is the guardrail's own
+            <code>blocked_message</code>. The second one did, but by then the address was gone — the model
+            cannot leak, store or misuse something it was never shown.
+        </p>
+
+        <h2>Guarding the output</h2>
+        <p>
+            Output guardrails run on the model's answer, just before it is sent. There you usually write
+            your own, as a class with a <code>check()</code> method that returns a
+            <code>GuardrailResult</code>:
+        </p>
+        <pre class="ln-code">{outputSnippet}</pre>
+        <p>
+            The same pattern works for input, with <code>InputGuardrail</code>. The <code>context</code>
+            argument tells the check about the conversation, such as who sent the message.
+        </p>
+
+        <div class="ln-callout">
+            <i class="bi bi-lightbulb"></i>
+            <p>
+                <strong>Key idea</strong>
+                Put a rule in the prompt when you want the model to follow it; put it in a guardrail when
+                it must hold. Prompts shape behaviour. Guardrails enforce limits.
+            </p>
+        </div>
+
+        <h2>Beyond guardrails: hooks</h2>
+        <p>
+            Guardrails look at text. When you need to step in elsewhere — before each call to the model,
+            before each tool runs, after the agent has answered — SPADE-LLM has <mark>hooks</mark>: functions
+            that the agent calls at those points (<code>before_model</code>, <code>before_tool</code>,
+            <code>after_agent</code>…). A hook can log, count the cost, or skip the step altogether, which
+            makes it the place for rules such as "at most ten tool calls per conversation". The
+            <code>AgentHooks</code> class in the SPADE-LLM documentation shows how to write them.
+        </p>
+
+        <div class="ln-callout" style="--c: #f59e0b">
+            <i class="bi bi-exclamation-triangle"></i>
+            <p>
+                <strong>Watch out</strong>
+                A keyword list is easy to get around — a synonym or a typo is enough. Treat simple
+                guardrails as one layer among several, and keep the checks that really matter inside the
+                tools themselves, where the action happens.
+            </p>
+        </div>
+    </div>
+
+    <Challenges slug={slug} items={challenges} />
+</LearnLayout>
+
+<style is:global>
+    .ln-scene text.l15-block {
+        fill: #ef4444;
+        font-size: 14px;
+        font-weight: 700;
+    }
+
+    .ln-scene text.l15-modify {
+        fill: #f59e0b;
+        font-size: 14px;
+        font-weight: 700;
+    }
+</style>

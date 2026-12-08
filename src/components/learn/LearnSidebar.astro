@@ -1,0 +1,108 @@
+---
+// Course navigation: sections, lessons, search and per-lesson progress.
+// Lessons that are not written yet are listed but not linked.
+import { sections, titleHtml, titleText, pad2 } from '../../data/learn';
+
+interface Props {
+  current?: string;
+}
+
+const { current } = Astro.props;
+---
+
+<aside class="ln-side" aria-label="Course contents">
+    <div class="ln-side-head">
+        <a class="ln-side-brand" href="/learn">Learn <span>SPADE</span></a>
+        <button class="ln-side-toggle" type="button" aria-expanded="false" aria-controls="ln-side-body">
+            <i class="bi bi-list"></i>Lessons
+        </button>
+    </div>
+
+    <div class="ln-side-body" id="ln-side-body">
+        <p class="ln-side-note">
+            Your progress is saved in this browser only — no account needed.
+        </p>
+
+        <input class="ln-side-search" type="search" placeholder="Search lessons…" aria-label="Search lessons" />
+
+        <nav>
+            {sections.map((section, i) => (
+                <div class="ln-side-section" style={`--c:${section.color}`}>
+                    <h2 class="ln-side-title">
+                        <span class="ln-side-num">{pad2(i + 1)}</span>
+                        {section.title}
+                    </h2>
+                    <ul class="ln-side-list">
+                        {section.lessons.map((lesson) => (
+                            <li data-search={titleText(lesson.title).toLowerCase()}>
+                                {lesson.ready ? (
+                                    <a
+                                        class:list={['ln-side-item', { 'is-current': lesson.slug === current }]}
+                                        href={`/learn/${lesson.slug}`}
+                                        aria-current={lesson.slug === current ? 'page' : undefined}
+                                        data-slug={lesson.slug}
+                                        data-total={lesson.exercises ?? 0}
+                                    >
+                                        <span class="ln-side-dot"></span>
+                                        <span class="ln-side-label" set:html={titleHtml(lesson.title)} />
+                                        <span class="ln-side-count">0/{lesson.exercises ?? 0}</span>
+                                    </a>
+                                ) : (
+                                    <span class="ln-side-item">
+                                        <span class="ln-side-dot"></span>
+                                        <span class="ln-side-label" set:html={titleHtml(lesson.title)} />
+                                        <span class="ln-side-count">soon</span>
+                                    </span>
+                                )}
+                            </li>
+                        ))}
+                    </ul>
+                </div>
+            ))}
+            <p class="ln-side-empty">No lessons match your search.</p>
+        </nav>
+    </div>
+</aside>
+
+<script>
+    import { solvedIn, PROGRESS_EVENT } from '../../scripts/learnProgress';
+
+    const side = document.querySelector<HTMLElement>('.ln-side');
+    if (side) {
+        const paint = () => {
+            side.querySelectorAll<HTMLElement>('a.ln-side-item').forEach((a) => {
+                const total = Number(a.dataset.total || 0);
+                const done = Math.min(solvedIn(a.dataset.slug || '').length, total);
+                const count = a.querySelector('.ln-side-count');
+                if (count) count.textContent = `${done}/${total}`;
+                a.classList.toggle('is-done', total > 0 && done >= total);
+            });
+        };
+        paint();
+        window.addEventListener(PROGRESS_EVENT, paint);
+
+        const toggle = side.querySelector<HTMLButtonElement>('.ln-side-toggle');
+        toggle?.addEventListener('click', () => {
+            const open = side.classList.toggle('is-open');
+            toggle.setAttribute('aria-expanded', String(open));
+        });
+
+        const search = side.querySelector<HTMLInputElement>('.ln-side-search');
+        const empty = side.querySelector<HTMLElement>('.ln-side-empty');
+        search?.addEventListener('input', () => {
+            const q = search.value.trim().toLowerCase();
+            let any = false;
+            side.querySelectorAll<HTMLElement>('.ln-side-section').forEach((sec) => {
+                let visible = 0;
+                sec.querySelectorAll<HTMLElement>('li').forEach((li) => {
+                    const hit = !q || (li.dataset.search || '').includes(q);
+                    li.hidden = !hit;
+                    if (hit) visible++;
+                });
+                sec.hidden = visible === 0;
+                if (visible) any = true;
+            });
+            if (empty) empty.style.display = any ? 'none' : 'block';
+        });
+    }
+</script>
