@@ -1,3 +1,7 @@
+# Usage (PowerShell): irm https://spadeagents.eu/init.ps1 | iex
+# The script block keeps its variables and settings out of the caller's session;
+# only the PATH change for uv stays, so uv works in the same window.
+& {
 $ErrorActionPreference = 'Stop'
 
 $uvDir = Join-Path $HOME '.local\bin'
@@ -113,3 +117,4 @@ Write-Host 'Project created. To run it:'
 Write-Host "  cd $project"
 $quotedUv = $uv.Replace("'", "''")
 Write-Host "  & '$quotedUv' run main.py"
+}
