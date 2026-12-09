@@ -10,7 +10,14 @@ main() {
         installer=$(mktemp)
         trap 'rm -f "$installer"' EXIT
 
-        curl -fsSL https://astral.sh/uv/install.sh -o "$installer"
+        if command -v curl >/dev/null 2>&1; then
+            curl -fsSL https://astral.sh/uv/install.sh -o "$installer"
+        elif command -v wget >/dev/null 2>&1; then
+            wget -qO "$installer" https://astral.sh/uv/install.sh
+        else
+            printf 'Install curl or wget and try again.\n' >&2
+            exit 1
+        fi
         UV_INSTALL_DIR="$HOME/.local/bin" sh "$installer"
     fi
 
