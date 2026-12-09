@@ -115,6 +115,5 @@ is using the same ports, stop it before running the example.
 Write-Host ''
 Write-Host 'Project created. To run it:'
 Write-Host "  cd $project"
-$quotedUv = $uv.Replace("'", "''")
-Write-Host "  & '$quotedUv' run main.py"
+Write-Host '  uv run main.py'
 }
