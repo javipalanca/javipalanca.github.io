@@ -324,6 +324,8 @@ if __name__ == "__main__":
 </style>
 
 <script>
+    const isWindows = /^win/i.test((navigator as any).userAgentData?.platform ?? navigator.platform ?? '') || /Windows/i.test(navigator.userAgent);
+
     document.querySelectorAll('.gs-terminal').forEach((terminal) => {
         const tabs = terminal.querySelectorAll('.gs-tab');
         const panes = terminal.querySelectorAll('[data-pane]');
@@ -383,5 +385,8 @@ if __name__ == "__main__":
                 });
             });
         });
+
+        // Open the Windows tab for Windows visitors.
+        if (isWindows) terminal.querySelector<HTMLButtonElement>('[data-tool="windows"]')?.click();
     });
 </script>
