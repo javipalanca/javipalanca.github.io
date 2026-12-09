@@ -1,5 +1,6 @@
 ---
 import LearnLayout from '../../layouts/LearnLayout.astro';
+import InstallTabs from '../../components/learn/InstallTabs.astro';
 import StepPlayer from '../../components/learn/StepPlayer.astro';
 import Challenges from '../../components/learn/Challenges.astro';
 import type { Challenge } from '../../components/learn/Challenges.astro';
@@ -48,11 +49,6 @@ const helloTrace = [
     { kind: 'print' as const, text: 'Hello! I am alice@localhost' },
     { kind: 'sys' as const, text: 'agent stopped · server stopped' },
 ];
-
-const windowsInit = `<span class="p">&gt;</span> Invoke-WebRequest -UseBasicParsing "https://spadeagents.eu/init.ps1" -OutFile init.ps1
-<span class="p">&gt;</span> powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\\init.ps1
-<span class="o"># only if uv was just installed: make it available in this window</span>
-<span class="p">&gt;</span> $env:Path = "$HOME\\.local\\bin;$env:Path"`;
 
 const embeddedRun = `if __name__ == "__main__":
     spade.run(main(), embedded_xmpp_server=True)`;
@@ -199,11 +195,9 @@ const challenges: Challenge[] = [
         <p>
             The quickest start is one command. It installs uv if you do not have it, asks for a project name
             and creates a project with SPADE and its main plugins already added, plus a first agent in
-            <code>main.py</code>. On Linux and macOS:
+            <code>main.py</code>. Pick your system, and the shell or download tool you have:
         </p>
-        <pre class="ln-code"><span class="p">$</span> curl -fsSL https://spadeagents.eu/init.sh | sh</pre>
-        <p>On Windows, in PowerShell:</p>
-        <pre class="ln-code" set:html={windowsInit} />
+        <InstallTabs />
         <p>
             Then go into the project and run the agent with <code>uv run main.py</code>. If you prefer to
             set up the project yourself, these three commands do the essential part:

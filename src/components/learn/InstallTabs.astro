@@ -1,0 +1,232 @@
+---
+// One-line SPADE project installer, with tabs per OS and per shell or download tool.
+const systems = [
+    {
+        id: 'unix',
+        label: 'macOS and Linux',
+        prompt: '$',
+        variants: [
+            { id: 'curl', label: 'curl', command: 'curl -fsSL https://spadeagents.eu/init.sh | sh' },
+            { id: 'wget', label: 'wget', command: 'wget -qO- https://spadeagents.eu/init.sh | sh' },
+        ],
+    },
+    {
+        id: 'windows',
+        label: 'Windows',
+        prompt: '>',
+        variants: [
+            {
+                id: 'powershell',
+                label: 'PowerShell',
+                command: 'irm https://spadeagents.eu/init.ps1 | iex',
+            },
+            {
+                id: 'cmd',
+                label: 'cmd',
+                command: 'powershell -ExecutionPolicy ByPass -c "irm https://spadeagents.eu/init.ps1 | iex"',
+                note: 'After it finishes, open a new terminal so the uv command is found.',
+            },
+        ],
+    },
+];
+---
+
+<div class="ln-install" data-install>
+    <div class="ln-install-bar">
+        <div class="ln-install-tabs" role="tablist" aria-label="Operating system">
+            {systems.map((system, i) => (
+                <button
+                    type="button"
+                    class="ln-install-tab"
+                    role="tab"
+                    data-system-tab={system.id}
+                    aria-selected={i === 0 ? 'true' : 'false'}
+                >
+                    {system.label}
+                </button>
+            ))}
+        </div>
+        <button type="button" class="ln-install-copy" aria-label="Copy install command" title="Copy install command">
+            <i class="bi bi-clipboard" aria-hidden="true"></i>
+        </button>
+        <span class="visually-hidden" data-copy-status role="status"></span>
+    </div>
+    {systems.map((system, i) => (
+        <div class="ln-install-pane" data-system={system.id} role="tabpanel" hidden={i !== 0}>
+            <div class="ln-install-subtabs" role="tablist" aria-label={system.id === 'unix' ? 'Download tool' : 'Windows shell'}>
+                {system.variants.map((variant, j) => (
+                    <button
+                        type="button"
+                        class="ln-install-subtab"
+                        role="tab"
+                        data-variant-tab={variant.id}
+                        aria-selected={j === 0 ? 'true' : 'false'}
+                    >
+                        {variant.label}
+                    </button>
+                ))}
+            </div>
+            {system.variants.map((variant, j) => (
+                <div data-variant={variant.id} hidden={j !== 0}>
+                    <pre class="ln-code"><span class="p">{system.prompt}</span> <code>{variant.command}</code></pre>
+                    {variant.note && <p class="ln-install-note">{variant.note}</p>}
+                </div>
+            ))}
+        </div>
+    ))}
+</div>
+
+<style>
+    .ln-install {
+        border: 1px solid var(--ln-border);
+        border-radius: 14px;
+        background: var(--ln-card);
+        padding: 0.7rem 0.9rem 0.1rem;
+        margin: 0 0 1.15rem;
+    }
+
+    .ln-install-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.5rem;
+        margin-bottom: 0.6rem;
+    }
+
+    .ln-install-tabs,
+    .ln-install-subtabs {
+        display: inline-flex;
+        gap: 0.3rem;
+        flex-wrap: wrap;
+    }
+
+    .ln-install-subtabs {
+        margin-bottom: 0.6rem;
+    }
+
+    .ln-install-tab,
+    .ln-install-subtab {
+        border: 1px solid var(--ln-border);
+        background: transparent;
+        color: var(--ln-muted);
+        font-family: var(--font-mono);
+        font-weight: 600;
+        border-radius: 50rem;
+        cursor: pointer;
+        transition: all 0.2s ease;
+    }
+
+    .ln-install-tab {
+        font-size: 0.8rem;
+        padding: 0.25rem 0.85rem;
+    }
+
+    .ln-install-subtab {
+        font-size: 0.72rem;
+        padding: 0.12rem 0.7rem;
+    }
+
+    .ln-install-tab[aria-selected='true'],
+    .ln-install-subtab[aria-selected='true'] {
+        border-color: var(--ln-accent);
+        color: var(--ln-accent);
+        background: var(--ln-accent-soft);
+    }
+
+    .ln-install-copy {
+        display: grid;
+        place-items: center;
+        flex-shrink: 0;
+        width: 2rem;
+        height: 2rem;
+        border: none;
+        border-radius: 8px;
+        background: transparent;
+        color: var(--ln-muted);
+    }
+
+    .ln-install-copy:hover,
+    .ln-install-tab:focus-visible,
+    .ln-install-subtab:focus-visible,
+    .ln-install-copy:focus-visible {
+        background: var(--ln-accent-soft);
+        outline: 2px solid var(--ln-accent);
+        outline-offset: 2px;
+    }
+
+    .ln-install-copy:hover {
+        outline: none;
+    }
+
+    .ln-install .ln-code {
+        margin-bottom: 0.6rem;
+    }
+
+    .ln-install .ln-code code {
+        color: inherit;
+        background: none;
+        padding: 0;
+        font-size: inherit;
+    }
+
+    .ln-install-note {
+        font-size: 0.85rem;
+        color: var(--ln-muted);
+        margin: -0.2rem 0 0.7rem;
+    }
+</style>
+
+<script>
+    const selectTab = (tabs: NodeListOf<Element>, chosen: Element) => {
+        tabs.forEach((tab) => tab.setAttribute('aria-selected', String(tab === chosen)));
+    };
+
+    document.querySelectorAll<HTMLElement>('[data-install]').forEach((box) => {
+        const systemTabs = box.querySelectorAll('[data-system-tab]');
+        const panes = box.querySelectorAll<HTMLElement>('[data-system]');
+
+        systemTabs.forEach((tab) => {
+            tab.addEventListener('click', () => {
+                selectTab(systemTabs, tab);
+                panes.forEach((pane) => {
+                    pane.hidden = pane.dataset.system !== tab.getAttribute('data-system-tab');
+                });
+            });
+        });
+
+        panes.forEach((pane) => {
+            const variantTabs = pane.querySelectorAll('[data-variant-tab]');
+            const variants = pane.querySelectorAll<HTMLElement>('[data-variant]');
+            variantTabs.forEach((tab) => {
+                tab.addEventListener('click', () => {
+                    selectTab(variantTabs, tab);
+                    variants.forEach((variant) => {
+                        variant.hidden = variant.dataset.variant !== tab.getAttribute('data-variant-tab');
+                    });
+                });
+            });
+        });
+
+        const copy = box.querySelector('.ln-install-copy');
+        const status = box.querySelector('[data-copy-status]');
+        const icon = copy?.querySelector('i');
+        let resetTimer: number;
+        copy?.addEventListener('click', async () => {
+            const command = box
+                .querySelector('[data-system]:not([hidden]) [data-variant]:not([hidden]) code')
+                ?.textContent?.trim();
+            if (!command || !status || !icon) return;
+            window.clearTimeout(resetTimer);
+            try {
+                await navigator.clipboard.writeText(command);
+                icon.className = 'bi bi-check-lg';
+                status.textContent = 'Command copied.';
+                resetTimer = window.setTimeout(() => {
+                    icon.className = 'bi bi-clipboard';
+                }, 1600);
+            } catch {
+                status.textContent = 'Copy failed. Select and copy the command manually.';
+            }
+        });
+    });
+</script>

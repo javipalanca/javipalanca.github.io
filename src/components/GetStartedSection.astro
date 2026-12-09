@@ -70,18 +70,28 @@ if __name__ == "__main__":
                                 <button type="button" class="gs-tab active" data-tool="unix" role="tab" id="gs-unix-tab" aria-controls="gs-unix-panel" aria-selected="true">macOS and Linux</button>
                                 <button type="button" class="gs-tab" data-tool="windows" role="tab" id="gs-windows-tab" aria-controls="gs-windows-panel" aria-selected="false">Windows</button>
                             </div>
-                            <button type="button" class="gs-copy" aria-label="Copy install commands" title="Copy install commands">
+                            <button type="button" class="gs-copy" aria-label="Copy install command" title="Copy install command">
                                 <i class="bi bi-clipboard" aria-hidden="true"></i>
                             </button>
                             <span class="visually-hidden" data-copy-status role="status"></span>
                         </div>
                         <div class="gs-terminal-body">
-                            <pre class="gs-cmd" data-pane="unix" role="tabpanel" id="gs-unix-panel" aria-labelledby="gs-unix-tab"><code>curl -fsSL https://spadeagents.eu/init.sh | sh</code></pre>
-                            <pre class="gs-cmd" data-pane="windows" role="tabpanel" id="gs-windows-panel" aria-labelledby="gs-windows-tab" hidden><code>Invoke-WebRequest -UseBasicParsing "https://spadeagents.eu/init.ps1" -OutFile init.ps1
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\init.ps1
-if ($LASTEXITCODE -eq 0 -and -not (Get-Command uv -ErrorAction SilentlyContinue)) &#123;
-    $env:Path = "$HOME\.local\bin;$env:Path"
-&#125;</code></pre>
+                            <div data-pane="unix" role="tabpanel" id="gs-unix-panel" aria-labelledby="gs-unix-tab">
+                                <div class="gs-subtabs" role="tablist" aria-label="Download tool">
+                                    <button type="button" class="gs-subtab active" data-variant-tab="curl" role="tab" aria-selected="true">curl</button>
+                                    <button type="button" class="gs-subtab" data-variant-tab="wget" role="tab" aria-selected="false">wget</button>
+                                </div>
+                                <pre class="gs-cmd" data-variant="curl"><code>curl -fsSL https://spadeagents.eu/init.sh | sh</code></pre>
+                                <pre class="gs-cmd" data-variant="wget" hidden><code>wget -qO- https://spadeagents.eu/init.sh | sh</code></pre>
+                            </div>
+                            <div data-pane="windows" role="tabpanel" id="gs-windows-panel" aria-labelledby="gs-windows-tab" hidden>
+                                <div class="gs-subtabs" role="tablist" aria-label="Windows shell">
+                                    <button type="button" class="gs-subtab active" data-variant-tab="powershell" role="tab" aria-selected="true">PowerShell</button>
+                                    <button type="button" class="gs-subtab" data-variant-tab="cmd" role="tab" aria-selected="false">cmd</button>
+                                </div>
+                                <pre class="gs-cmd" data-variant="powershell"><code>irm https://spadeagents.eu/init.ps1 | iex</code></pre>
+                                <pre class="gs-cmd" data-variant="cmd" hidden><code>powershell -ExecutionPolicy ByPass -c "irm https://spadeagents.eu/init.ps1 | iex"</code></pre>
+                            </div>
                         </div>
                     </div>
                     <p>If you accept the default project name, run <code>cd my-spade-project</code> and then <code>uv run main.py</code>.</p>
@@ -249,6 +259,33 @@ if ($LASTEXITCODE -eq 0 -and -not (Get-Command uv -ErrorAction SilentlyContinue)
         color: white;
     }
 
+    .gs-subtabs {
+        display: inline-flex;
+        gap: 0.25rem;
+        margin-bottom: 0.6rem;
+        padding: 0.15rem;
+        border-radius: 50rem;
+        background: var(--gs-tabs-bg);
+    }
+
+    .gs-subtab {
+        border: none;
+        background: transparent;
+        color: var(--gs-muted);
+        font-family: var(--font-mono, monospace);
+        font-size: 0.72rem;
+        font-weight: 600;
+        padding: 0.15rem 0.7rem;
+        border-radius: 50rem;
+        cursor: pointer;
+    }
+
+    .gs-subtab.active {
+        background: var(--gs-surface);
+        color: var(--gs-text);
+        box-shadow: 0 1px 3px rgba(15, 23, 42, 0.15);
+    }
+
     .gs-terminal-body {
         padding: 1.1rem 1.3rem;
         overflow-x: auto;
@@ -297,7 +334,7 @@ if ($LASTEXITCODE -eq 0 -and -not (Get-Command uv -ErrorAction SilentlyContinue)
         if (copy && status && icon) {
             let resetTimer: number;
             copy.addEventListener('click', async () => {
-                const command = terminal.querySelector('[data-pane]:not([hidden]) code')?.textContent?.trim();
+                const command = terminal.querySelector('[data-pane]:not([hidden]) [data-variant]:not([hidden]) code, [data-pane]:not([hidden]) > code')?.textContent?.trim();
                 if (!command) return;
 
                 window.clearTimeout(resetTimer);
@@ -306,16 +343,33 @@ if ($LASTEXITCODE -eq 0 -and -not (Get-Command uv -ErrorAction SilentlyContinue)
                 try {
                     await navigator.clipboard.writeText(command);
                     icon.className = 'bi bi-check-lg';
-                    status.textContent = 'Commands copied.';
+                    status.textContent = 'Command copied.';
                     resetTimer = window.setTimeout(() => {
                         icon.className = 'bi bi-clipboard';
                     }, 1600);
                 } catch {
-                    status.textContent = 'Copy failed. Select and copy the commands manually.';
+                    status.textContent = 'Copy failed. Select and copy the command manually.';
                 }
             });
         }
 
+
+        terminal.querySelectorAll('[data-pane]').forEach((pane) => {
+            const subtabs = pane.querySelectorAll('.gs-subtab');
+            const variants = pane.querySelectorAll('[data-variant]');
+            subtabs.forEach((subtab) => {
+                subtab.addEventListener('click', () => {
+                    subtabs.forEach((option) => {
+                        const selected = option === subtab;
+                        option.classList.toggle('active', selected);
+                        option.setAttribute('aria-selected', String(selected));
+                    });
+                    variants.forEach((variant) => {
+                        variant.toggleAttribute('hidden', variant.getAttribute('data-variant') !== subtab.getAttribute('data-variant-tab'));
+                    });
+                });
+            });
+        });
 
         tabs.forEach((tab) => {
             tab.addEventListener('click', () => {
