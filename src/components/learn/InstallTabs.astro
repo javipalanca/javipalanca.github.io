@@ -181,6 +181,8 @@ const systems = [
         tabs.forEach((tab) => tab.setAttribute('aria-selected', String(tab === chosen)));
     };
 
+    const isWindows = /^win/i.test((navigator as any).userAgentData?.platform ?? navigator.platform ?? '') || /Windows/i.test(navigator.userAgent);
+
     document.querySelectorAll<HTMLElement>('[data-install]').forEach((box) => {
         const systemTabs = box.querySelectorAll('[data-system-tab]');
         const panes = box.querySelectorAll<HTMLElement>('[data-system]');
@@ -193,6 +195,9 @@ const systems = [
                 });
             });
         });
+
+        // Open the Windows tab for Windows visitors.
+        if (isWindows) box.querySelector<HTMLButtonElement>('[data-system-tab="windows"]')?.click();
 
         panes.forEach((pane) => {
             const variantTabs = pane.querySelectorAll('[data-variant-tab]');
