@@ -1,6 +1,16 @@
 {
   "news": [
     {
+      "id": 8,
+      "title": "🚀 SPADE 4.3, SPADE-BDI 0.4 and SPADE-LLM 0.5 Released",
+      "date": "December 11, 2026",
+      "category": "Release",
+      "categoryClass": "bg-primary",
+      "description": "Look inside your agents! SPADE 4.3 brings a new web interface, and SPADE-BDI and SPADE-LLM plug into it:<br>🔍 <strong>SPADE 4.3</strong>: a live dashboard for each agent, with messages and conversations (sequence diagrams), behaviours and FSM diagrams, presence and logs, and a view of all the agents of a program with who talks to whom<br>🚦 Barriers to start agents together: <code>start_agents(agents, barrier=True)</code><br>🌐 Serve your own web application from an agent, next to its pages at <code>/spade</code><br>🔐 Optional access token, and OpenTelemetry traces across agents<br>🧠 <strong>SPADE-BDI 0.4</strong>: a BDI inspector (beliefs, intentions, plans and the program, step by step), agents that keep reasoning after a failed plan and no longer busy-loop when idle, and new docs at spadeagents.eu/docs/spade_bdi<br>🤖 <strong>SPADE-LLM 0.5</strong>: an LLM inspector with each conversation step by step (LLM and tool calls, guardrails, tokens and cost) and the questions waiting for an answer, answered from the page<br>Upgrade with <code>pip install -U spade spade_bdi spade_llm</code>.",
+      "link": "https://spadeagents.eu/docs/spade/about/history/",
+      "image": "img/news-spade-4.3.png"
+    },
+    {
       "id": 7,
       "title": "\ud83d\ude80 SPADE 4.2 Released",
       "date": "December 5, 2026",
