@@ -1,0 +1,160 @@
+---
+import BaseLayout from '../../../layouts/BaseLayout.astro';
+import Navbar from '../../../components/Navbar.astro';
+import Footer from '../../../components/Footer.astro';
+import { advancedSections, advancedLessons, totalAdvancedLessons, totalLessons, lessonHref, titleHtml, pad2 } from '../../../data/learn';
+import '../../../styles/learn.css';
+import '../../../styles/learn-landing.css';
+
+const first = advancedLessons.find((l) => l.ready)!;
+const termLine = "message.sent seller1@localhost";
+
+const faqs = [
+    {
+        q: 'Who is this course for?',
+        a: `For people who finished the first course, <a href="/learn">Learn SPADE</a> (${totalLessons} lessons), or who already build agents with SPADE. It assumes you know agents, behaviours, messages, templates, presence, BDI and LLM agents at the level of that course.`,
+    },
+    {
+        q: 'Which versions does it cover?',
+        a: 'SPADE 4.3, SPADE-BDI 0.4 and SPADE-LLM 0.5, with Python 3.11 or newer: the event bus, the new web interface, live logs, OpenTelemetry, barriers, the BDI and LLM inspectors and the rest of what is new.',
+    },
+    {
+        q: 'Does the code run in my browser?',
+        a: 'The challenges do, as in the first course: your code runs as real Python against <em>spade-lite</em>, the same API with messages delivered in memory. Some topics need a real process, a network port or a browser tab of their own (the web interface, OpenTelemetry, a real XMPP server): those lessons replay the output of the real program and their challenges check that you understood it.',
+    },
+    {
+        q: 'Is my progress shared with the first course?',
+        a: 'Each course counts its own lessons. Both are stored only in this browser, with no account.',
+    },
+];
+---
+
+<BaseLayout
+    title="Advanced SPADE — Free Interactive Course on Multi-Agent Systems in Python"
+    description={`The advanced course of Learn SPADE: ${totalAdvancedLessons} lessons on the event bus, the web interface, logs, OpenTelemetry, barriers, plugins, FIPA conversations, advanced BDI and LLM agents.`}
+>
+    <Navbar />
+
+    <div class="ln">
+        <section class="lnh-hero">
+            <div class="container">
+                <div class="row align-items-center g-5">
+                    <div class="col-lg-6">
+                        <div class="lnh-kicker">Free course · {totalAdvancedLessons} lessons · After the first course</div>
+                        <h1 class="lnh-title">Advanced <span>SPADE</span></h1>
+                        <p class="lnh-sub">
+                            Look inside your agents while they run, start them together, give them their own web
+                            app, write plugins, and debug BDI and LLM agents with their inspectors and traces.
+                        </p>
+                        <div class="d-flex gap-2 flex-wrap">
+                            <a href={lessonHref('advanced', first.slug)} class="btn btn-light btn-lg px-4">
+                                Start the first lesson<i class="bi bi-arrow-right ms-2"></i>
+                            </a>
+                            <a href="#syllabus" class="btn btn-outline-light btn-lg px-4">Browse the syllabus</a>
+                        </div>
+                    </div>
+
+                    <div class="col-lg-6">
+                        <div class="lnh-window" aria-hidden="true">
+                            <div class="lnh-window-bar"><span class="lnh-dots"></span>market.py</div>
+<pre class="lnh-code"><span class="k">async def</span> <span class="f">main</span>():
+    agents = [Buyer(<span class="s">"buyer@localhost"</span>, <span class="s">"pw"</span>), *sellers]
+    <span class="k">await</span> spade.<span class="f">start_agents</span>(agents, barrier=<span class="k">True</span>)
+
+    <span class="k">with</span> agents[<span class="t">0</span>].events.<span class="f">subscribe</span>([<span class="s">"message"</span>]) <span class="k">as</span> events:
+        <span class="k">async for</span> event <span class="k">in</span> events:
+            <span class="f">print</span>(event.kind, event.message.to)
+
+spade.<span class="f">run</span>(<span class="f">main</span>(), web=<span class="t">9000</span>)</pre>
+                            <div class="lnh-term"><span class="p">$</span> uv run market.py
+<span class="o">{termLine}</span><span class="lnh-caret"></span></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <section class="py-5 lnh-section lnh-alt" id="syllabus">
+            <div class="container">
+                <div class="text-center mb-5">
+                    <div class="ln-kicker mb-2">Syllabus</div>
+                    <h2 class="fw-bold">{totalAdvancedLessons} lessons to master SPADE</h2>
+                    <p class="lead text-muted">
+                        Everything the first course leaves out, including what is new in SPADE 4.3.
+                    </p>
+                </div>
+                <div class="row g-4">
+                    {advancedSections.map((section, i) => (
+                        <div class="col-lg-6">
+                            <div class="lnh-card" style={`--c:${section.color}`}>
+                                <div class="lnh-card-head">
+                                    <span class="lnh-card-num">{pad2(i + 1)}</span>
+                                    <div class="lnh-card-titles">
+                                        <h3>{section.title}</h3>
+                                        <p>{section.blurb}</p>
+                                    </div>
+                                    <span class="lnh-card-icon"><i class={`bi bi-${section.icon}`}></i></span>
+                                </div>
+                                <ol class="lnh-lessons">
+                                    {section.lessons.map((lesson) => (
+                                        <li>
+                                            {lesson.ready ? (
+                                                <a href={lessonHref('advanced', lesson.slug)} data-slug={lesson.slug} data-total={lesson.exercises ?? 0}>
+                                                    <span set:html={titleHtml(lesson.title)} />
+                                                    <span class="lnh-lesson-state">start →</span>
+                                                </a>
+                                            ) : (
+                                                <span class="lnh-lesson-off">
+                                                    <span set:html={titleHtml(lesson.title)} />
+                                                    <span class="lnh-lesson-state">soon</span>
+                                                </span>
+                                            )}
+                                        </li>
+                                    ))}
+                                </ol>
+                            </div>
+                        </div>
+                    ))}
+                </div>
+            </div>
+        </section>
+
+        <section class="py-5 lnh-section">
+            <div class="container">
+                <div class="text-center mb-5">
+                    <div class="ln-kicker mb-2">Before you start</div>
+                    <h2 class="fw-bold">Frequently asked questions</h2>
+                </div>
+                <div class="lnh-faq">
+                    {faqs.map((faq) => (
+                        <details>
+                            <summary>{faq.q}<i class="bi bi-plus-lg"></i></summary>
+                            <p set:html={faq.a} />
+                        </details>
+                    ))}
+                </div>
+                <div class="text-center mt-5 d-flex gap-2 justify-content-center flex-wrap">
+                    <a href={lessonHref('advanced', first.slug)} class="btn btn-primary btn-lg px-4">
+                        Start the first lesson<i class="bi bi-arrow-right ms-2"></i>
+                    </a>
+                    <a href="/learn" class="btn btn-outline-secondary btn-lg px-4">The first course</a>
+                </div>
+            </div>
+        </section>
+    </div>
+
+    <Footer />
+</BaseLayout>
+
+<script>
+    import { solvedIn } from '../../../scripts/learnProgress';
+
+    document.querySelectorAll<HTMLElement>('.lnh-lessons a[data-slug]').forEach((a) => {
+        const total = Number(a.dataset.total || 0);
+        const done = Math.min(solvedIn(a.dataset.slug || '').length, total);
+        const state = a.querySelector('.lnh-lesson-state');
+        if (!state || !done) return;
+        state.textContent = done >= total ? 'done ✓' : `${done}/${total} →`;
+        a.classList.toggle('is-done', done >= total);
+    });
+</script>

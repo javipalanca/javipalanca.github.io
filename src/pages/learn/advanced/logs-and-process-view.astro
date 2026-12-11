@@ -1,0 +1,315 @@
+---
+import LearnLayout from '../../../layouts/LearnLayout.astro';
+import StepPlayer from '../../../components/learn/StepPlayer.astro';
+import Challenges from '../../../components/learn/Challenges.astro';
+import type { Challenge } from '../../../components/learn/Challenges.astro';
+import LiveCodeRunner from '../../../components/LiveCodeRunner.astro';
+import type { TraceStep } from '../../../components/LiveCodeRunner.astro';
+
+const slug = 'logs-and-process-view';
+const out = (text: string): TraceStep => ({ kind: 'print', text });
+
+const captions = [
+    'Two agents share one logger, <code>bakery</code>. In the terminal their lines are mixed together, and most of them are not even printed.',
+    '<strong>Each record finds its agent.</strong> A record written while a behaviour runs belongs to that agent and that behaviour, and becomes a <code>log</code> event of it.',
+    '<strong>The view of the whole process.</strong> <code>spade.run(main(), web=9000)</code> serves one page for every agent: who talks to whom, a timeline, conversations, logs and barriers.',
+    '<strong>Logs of nobody.</strong> What the main coroutine logs belongs to no agent: it appears in the process view, as a record of the process.',
+];
+
+const runSnippet = `spade.run(main(), web=9000)                 # http://localhost:9000/
+spade.run(main(), web={"port": 9000, "token": True})
+
+# or next to the XMPP server, for every process that connects to it
+# $ spade run --web 9000`;
+
+const levelSnippet = `logging.getLogger("bakery").setLevel(logging.DEBUG)   # see more of one logger
+agent.web.start(port=10000, log_level="WARNING")       # show only warnings and errors`;
+
+const eventSnippet = `for event in agent.events.list(kinds=["log"]):
+    record = event.data
+    print(record["level"], record["logger"], record["text"], record["behaviour"]["name"])`;
+
+const exampleCode = `import asyncio
+import logging
+
+import spade
+from spade.agent import Agent
+from spade.behaviour import CyclicBehaviour, PeriodicBehaviour
+from spade.message import Message
+
+logger = logging.getLogger("bakery")
+
+
+class Baker(Agent):
+    class Bake(PeriodicBehaviour):
+        async def run(self):
+            self.agent.loaves += 1
+            logger.info("Loaf %d baked", self.agent.loaves)
+            if self.agent.loaves % 3 == 0:
+                logger.warning("The oven is getting hot")
+            await self.send(Message(to="shop@localhost", body="loaf"))
+
+    async def setup(self):
+        self.loaves = 0
+        self.add_behaviour(self.Bake(period=1))
+
+
+class Shop(Agent):
+    class Sell(CyclicBehaviour):
+        async def run(self):
+            if await self.receive(timeout=5):
+                logger.info("A loaf for the shelf")
+
+    async def setup(self):
+        self.add_behaviour(self.Sell())
+
+
+async def main():
+    shop = Shop("shop@localhost", "secret")
+    baker = Baker("baker@localhost", "secret")
+    await shop.start()
+    await baker.start()
+    logger.info("The bakery is open")   # no agent: a log of the process
+    await asyncio.sleep(20)
+    await baker.stop()
+    await shop.stop()
+
+
+if __name__ == "__main__":
+    spade.run(main(), embedded_xmpp_server=True, web=9000)`;
+
+const exampleTrace: TraceStep[] = [
+    { kind: 'cmd', text: 'uv run bakery.py' },
+    { kind: 'sys', text: 'process view on http://localhost:9000/' },
+    { kind: 'msg', dir: 'out', text: 'loaf' },
+    { kind: 'msg', dir: 'out', text: 'loaf' },
+    { kind: 'msg', dir: 'out', text: 'loaf' },
+    out('The oven is getting hot'),
+    { kind: 'info', text: 'Logs tab: baker · INFO · Loaf 3 baked · PeriodicBehaviour/Bake' },
+    { kind: 'info', text: 'Logs tab: shop · INFO · A loaf for the shelf · CyclicBehaviour/Sell' },
+    { kind: 'info', text: 'Logs tab: (process) · INFO · The bakery is open' },
+    { kind: 'info', text: 'Overview: baker → shop · 3 messages' },
+];
+
+const challenges: Challenge[] = [
+    {
+        type: 'choice',
+        id: 'printed',
+        prompt: 'The program above configures no logging. When it runs, which of its <code>bakery</code> records appear in the terminal, and which in the logs pages?',
+        options: [
+            'All of them, in both places.',
+            'Only the warnings are printed (that is Python\'s default), but the logs pages also show the <code>INFO</code> records: SPADE lowers the root logger to <code>INFO</code> for them without printing anything new.',
+            'None: SPADE silences <code>logging</code> while the web interface runs.',
+            'Only the records written inside behaviours; the others are lost.',
+        ],
+        answer: 1,
+        explain: 'SPADE does not change what your handlers print. With no configuration Python prints only warnings, so that is all the terminal shows. The pages capture the records <code>logging</code> lets through, and SPADE lets <code>INFO</code> through when nothing was configured. With <code>logging.basicConfig(level=…)</code>, your levels are kept.',
+        hint: 'What does Python print by default, without logging.basicConfig()?',
+    },
+    {
+        type: 'choice',
+        id: 'which-agent',
+        prompt: 'Both agents log with the same logger, <code>bakery</code>. How does SPADE know that "A loaf for the shelf" belongs to <code>shop</code>?',
+        options: [
+            'From the name of the logger: each agent should have its own.',
+            'It does not: records are only grouped by logger.',
+            'From where the record was written: it was written while a behaviour of <code>shop</code> was running (or in a task of that agent), so it belongs to that agent and to that behaviour.',
+            'From the text: SPADE looks for the name of an agent in the message.',
+        ],
+        answer: 2,
+        explain: 'SPADE knows which behaviour is running when a record is created, so loggers can be shared freely. Records written from the main coroutine belong to no agent and go to the process view.',
+        hint: 'Look at what the Logs tab shows next to each record.',
+    },
+    {
+        type: 'choice',
+        id: 'process-view',
+        prompt: 'Your system has eight agents in one program, and you want to see who talks to whom and read one conversation end to end. What do you start?',
+        options: [
+            'A web interface on each agent, on eight ports, and compare their message pages.',
+            'The view of the whole process, <code>spade.run(main(), web=9000)</code>: its Overview draws the graph of messages and its Conversations tab shows each thread as a sequence diagram with every agent that took part.',
+            'Nothing: <code>logging.basicConfig(level=logging.DEBUG)</code> already shows it.',
+            'An OpenTelemetry collector; SPADE cannot show this by itself.',
+        ],
+        answer: 1,
+        explain: 'Each agent\'s interface only knows its own side. The process view reads the buses of every agent of the process — whether they started a web interface or not — and links to each agent\'s own pages when they exist. To follow messages <em>across</em> processes, you will use traces (next lesson).',
+        hint: 'One page, every agent.',
+    },
+];
+---
+
+<LearnLayout
+    slug={slug}
+    course="advanced"
+    description="Live logs of SPADE agents, grouped by agent and behaviour, and the view of the whole process: graph of messages, timeline, conversations, logs and barriers in one page."
+>
+    <StepPlayer captions={captions}>
+        <svg class="ln-scene" viewBox="0 0 640 250" role="img" aria-label="Animation: log records of two agents are grouped by agent and shown in the view of the whole process with a graph of messages.">
+            <g class="ln-sc-agent" transform="translate(80 70)">
+                <circle r="26" /><text class="ln-sc-glyph" y="10">♠</text><text class="ln-sc-label" y="46">baker</text>
+            </g>
+            <g class="ln-sc-agent" transform="translate(80 185)" style="--c:#10b981">
+                <circle r="26" /><text class="ln-sc-glyph" y="10">♠</text><text class="ln-sc-label" y="46">shop</text>
+            </g>
+
+            <g class="ln-sv ln-s1">
+                <rect class="ln-sc-box" x="190" y="60" width="360" height="130" rx="12" />
+                <text class="ln-sc-label" x="370" y="52">terminal</text>
+                <text class="l31-line" x="205" y="95">WARNING The oven is getting hot</text>
+                <text class="l31-line l31-faint" x="205" y="125">(INFO Loaf 3 baked — not printed)</text>
+                <text class="l31-line l31-faint" x="205" y="155">(INFO A loaf for the shelf — not printed)</text>
+            </g>
+
+            <g class="ln-sv ln-s2">
+                <rect class="ln-sc-box" x="190" y="40" width="380" height="60" rx="12" />
+                <text class="l31-line" x="205" y="66">INFO · Loaf 3 baked</text>
+                <text class="l31-line l31-faint" x="205" y="88">baker · PeriodicBehaviour/Bake</text>
+                <rect class="ln-sc-box" x="190" y="155" width="380" height="60" rx="12" />
+                <text class="l31-line" x="205" y="181">INFO · A loaf for the shelf</text>
+                <text class="l31-line l31-faint" x="205" y="203">shop · CyclicBehaviour/Sell</text>
+                <line class="ln-sc-link" x1="110" y1="70" x2="190" y2="70" />
+                <line class="ln-sc-link" x1="110" y1="185" x2="190" y2="185" />
+            </g>
+
+            <g class="ln-sv ln-s3 ln-s4">
+                <rect class="ln-sc-box" x="190" y="24" width="420" height="200" rx="14" />
+                <text class="ln-sc-label" x="400" y="18">localhost:9000</text>
+                <text class="l31-tab" x="215" y="50">Overview</text>
+                <text class="l31-tab" x="295" y="50">Timeline</text>
+                <text class="l31-tab" x="375" y="50">Conversations</text>
+                <text class="l31-tab" x="485" y="50">Logs</text>
+                <text class="l31-tab" x="535" y="50">Barriers</text>
+            </g>
+            <g class="ln-sv ln-s3">
+                <circle class="l31-node" cx="300" cy="135" r="22" /><text class="ln-sc-note" x="300" y="175">baker</text>
+                <circle class="l31-node" cx="500" cy="135" r="22" style="--c:#10b981" /><text class="ln-sc-note" x="500" y="175">shop</text>
+                <line class="l31-edge" x1="324" y1="135" x2="474" y2="135" />
+                <text class="ln-sc-note" x="400" y="125">3 messages</text>
+            </g>
+            <g class="ln-sv ln-s4">
+                <text class="l31-line" x="215" y="95">baker · INFO · Loaf 3 baked</text>
+                <text class="l31-line" x="215" y="125">shop · INFO · A loaf for the shelf</text>
+                <text class="l31-line l31-proc" x="215" y="155">(process) · INFO · The bakery is open</text>
+            </g>
+        </svg>
+    </StepPlayer>
+
+    <div class="ln-prose">
+        <p>
+            Agents run concurrently, so their log lines arrive interleaved — and by default Python only prints
+            warnings. SPADE 4.3 captures every record that <code>logging</code> lets through and hands it to
+            the agent that wrote it, so you read each agent's log on its own, live.
+        </p>
+
+        <h2>The logs of an agent</h2>
+        <p>
+            A record belongs to an agent if it is written while one of its behaviours runs — the page also
+            shows <em>which</em> behaviour — or from a task of the agent: its XMPP client, its web server,
+            <code>agent.submit()</code>. Use any loggers you like, shared or not; SPADE's own loggers and those of
+            your libraries are captured too.
+        </p>
+        <p>
+            The <strong>logs page</strong> of each agent (<code>/spade/logs/</code>) filters by level, logger,
+            behaviour or text, can pause and export, and shows where each record was written and its traceback.
+            Warnings and errors also appear in the dashboard's live activity.
+        </p>
+        <p>
+            SPADE does not change what your handlers print. If you configure nothing, it lowers the root logger
+            to <code>INFO</code> so the pages show those records, and the terminal stays as it was. If you do
+            configure <code>logging</code>, your levels are kept:
+        </p>
+        <pre class="ln-code">{levelSnippet}</pre>
+        <p>
+            Each record is a <code>log</code> event in the agent's bus, so the code of lesson 1 can read it:
+        </p>
+        <pre class="ln-code">{eventSnippet}</pre>
+
+        <h2>The view of the whole process</h2>
+        <p>
+            One more web server, for all the agents of the program at once, whether they started their own web
+            interface or not:
+        </p>
+        <pre class="ln-code">{runSnippet}</pre>
+        <ul>
+            <li><strong>Overview</strong>: every agent with its presence, behaviours, messages and plugins, and a live graph of who talks to whom. Agents of other processes appear with a dashed border.</li>
+            <li><strong>Timeline</strong>: the events of every agent, together, filtered by agent and kind.</li>
+            <li><strong>Conversations</strong>: each thread as a sequence diagram with every agent that took part — a whole contract net in one picture.</li>
+            <li><strong>Logs</strong>: every agent's records, plus those of the process.</li>
+            <li><strong>Barriers</strong> (lesson 5) and, with the embedded server, the <strong>XMPP server</strong> and its clients.</li>
+        </ul>
+    </div>
+
+    <LiveCodeRunner
+        filename="bakery.py"
+        code={exampleCode}
+        runCommand="uv run bakery.py"
+        agents={[
+            { id: 'baker', label: 'baker@localhost', icon: 'fire', color: '#2f6bff' },
+            { id: 'shop', label: 'shop@localhost', icon: 'shop', color: '#10b981' },
+        ]}
+        trace={exampleTrace}
+    />
+
+    <div class="ln-prose">
+        <p>
+            In the terminal you only see the warning. In <code>http://localhost:9000/</code> the Logs tab shows
+            every record with its agent and behaviour, and the Overview draws an arrow from
+            <code>baker</code> to <code>shop</code> that gets thicker with each loaf.
+        </p>
+
+        <div class="ln-callout">
+            <i class="bi bi-lightbulb"></i>
+            <p>
+                <strong>Key idea</strong>
+                Keep writing ordinary <code>logging</code> calls. SPADE works out which agent and behaviour wrote
+                each record, so you never need to put the agent's name in the message.
+            </p>
+        </div>
+
+        <div class="ln-callout" style="--c: #f59e0b">
+            <i class="bi bi-exclamation-triangle"></i>
+            <p>
+                <strong>Watch out</strong>
+                Records are captured once a web interface (an agent's or the process view) is running. Logs
+                written before it starts are printed as usual, but no page will show them.
+            </p>
+        </div>
+    </div>
+
+    <Challenges slug={slug} items={challenges} />
+</LearnLayout>
+
+<style is:global>
+    .ln-scene text.l31-line {
+        font-family: var(--bs-font-monospace, monospace);
+        font-size: 12px;
+        text-anchor: start;
+        fill: var(--ln-text);
+    }
+
+    .ln-scene text.l31-faint {
+        fill: var(--ln-muted);
+    }
+
+    .ln-scene text.l31-proc {
+        fill: #8b5cf6;
+    }
+
+    .ln-scene text.l31-tab {
+        font-size: 11px;
+        font-weight: 700;
+        text-anchor: start;
+        fill: #2f6bff;
+    }
+
+    .l31-node {
+        fill: color-mix(in srgb, var(--c, #2f6bff) 18%, transparent);
+        stroke: var(--c, #2f6bff);
+        stroke-width: 2;
+    }
+
+    .l31-edge {
+        stroke: #2f6bff;
+        stroke-width: 5;
+        stroke-linecap: round;
+    }
+</style>

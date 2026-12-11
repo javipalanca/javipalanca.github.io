@@ -2,8 +2,12 @@ import asyncio
 
 from . import _runtime
 from .behaviour import FSMBehaviour
+from .events import EventBus, EventKind, behaviour_ref
 from .jid import JID
 from .presence import PresenceManager
+
+
+CONNECT_DELAY = 0.05  # seconds
 
 
 class DisconnectedException(Exception):
@@ -23,6 +27,8 @@ class Agent:
         self.behaviours = []
         self.presence = None
         self._values = {}
+        self.events = EventBus()
+        self.waiting_at_barrier = False  # start_agents(barrier=True): not begun yet
         self._alive = False
         self._stopped = asyncio.Event()
         self._stopped.set()
@@ -37,6 +43,8 @@ class Agent:
             return
         rt = _runtime.runtime
         await self._hook_plugin_before_connection()
+        # connecting to a server takes a moment: until then, messages to it are lost
+        await asyncio.sleep(CONNECT_DELAY)
         rt.online[self.jid.bare] = self
         if self not in rt.agents:
             rt.agents.append(self)
@@ -45,6 +53,13 @@ class Agent:
         await self.setup()
         self._alive = True
         self._stopped.clear()
+        self.events.publish(EventKind.AGENT_STARTED, jid=str(self.jid))
+        if not self.waiting_at_barrier:
+            self._begin()
+
+    def _begin(self):
+        """Start the behaviours that have not started yet."""
+        self.waiting_at_barrier = False
         for behaviour in self.behaviours:
             if not behaviour._started:
                 behaviour._start()
@@ -81,6 +96,7 @@ class Agent:
                 await asyncio.wait(pending, timeout=1.0)
         self._alive = False
         _runtime.runtime.online.pop(self.jid.bare, None)
+        self.events.publish(EventKind.AGENT_STOPPED, jid=str(self.jid))
         self._stopped.set()
 
     async def __aenter__(self):
@@ -105,6 +121,7 @@ class Agent:
             msg.sender = str(self.jid)
         await asyncio.sleep(0)
         _runtime.deliver(msg)
+        self.events.publish(EventKind.MESSAGE_SENT, message=msg, behaviour=None)
 
     def is_alive(self):
         return self._alive
@@ -116,7 +133,8 @@ class Agent:
                 state.set_agent(self)
         behaviour.set_template(template)
         self.behaviours.append(behaviour)
-        if self._alive:
+        self.events.behaviour_event(EventKind.BEHAVIOUR_ADDED, behaviour)
+        if self._alive and not self.waiting_at_barrier:
             behaviour._start()
 
     def remove_behaviour(self, behaviour):
@@ -124,6 +142,7 @@ class Agent:
             raise ValueError("This behaviour is not registered")
         self.behaviours.remove(behaviour)
         behaviour.kill()
+        self.events.behaviour_event(EventKind.BEHAVIOUR_REMOVED, behaviour)
 
     def has_behaviour(self, behaviour):
         return behaviour in self.behaviours
@@ -136,6 +155,12 @@ class Agent:
         return self._values.get(name)
 
     def _dispatch(self, message):
+        matched = []
         for behaviour in self.behaviours:
             if not behaviour.is_done() and behaviour.match(message):
                 behaviour.enqueue(message._copy())
+                matched.append(behaviour_ref(behaviour))
+        if matched:
+            self.events.publish(EventKind.MESSAGE_RECEIVED, message=message, behaviours=matched)
+        else:
+            self.events.publish(EventKind.MESSAGE_UNMATCHED, message=message, behaviours=[])

@@ -6,30 +6,34 @@ import BaseLayout from './BaseLayout.astro';
 import Navbar from '../components/Navbar.astro';
 import Footer from '../components/Footer.astro';
 import LearnSidebar from '../components/learn/LearnSidebar.astro';
-import { getLesson, totalLessons, titleHtml, titleText, pad2 } from '../data/learn';
+import { getLesson, courses, lessonHref, titleHtml, titleText, pad2 } from '../data/learn';
+import type { Course } from '../data/learn';
 import '../styles/learn.css';
 
 interface Props {
   slug: string;
   description: string;
+  /** The course of the lesson: the first one by default. */
+  course?: Course['id'];
 }
 
-const { slug, description } = Astro.props;
-const lesson = getLesson(slug);
+const { slug, description, course = 'basics' } = Astro.props;
+const lesson = getLesson(slug, course);
+const courseTitle = courses[course].title;
 const { prev, next } = lesson;
 ---
 
-<BaseLayout title={`${titleText(lesson.title)} | Learn SPADE`} description={description}>
+<BaseLayout title={`${titleText(lesson.title)} | ${courseTitle}`} description={description}>
     <Navbar />
 
     <div class="ln ln-shell">
-        <LearnSidebar current={slug} />
+        <LearnSidebar current={slug} course={course} />
 
         <main class="ln-main">
             <article class="ln-article">
                 <header class="ln-lesson-head">
                     <div class="ln-crumbs">
-                        <span class="ln-pill">♠ Lesson {pad2(lesson.number)} of {totalLessons}</span>
+                        <span class="ln-pill">♠ {course === 'advanced' && 'Advanced · '}Lesson {pad2(lesson.number)} of {lesson.total}</span>
                         <span>{lesson.section.title}</span>
                     </div>
                     <h1 class="ln-lesson-title" set:html={titleHtml(lesson.title)} />
@@ -44,7 +48,7 @@ const { prev, next } = lesson;
                 <nav class="ln-pager" aria-label="Lesson navigation">
                     {prev && (
                         prev.ready ? (
-                            <a class="ln-pager-card" href={`/learn/${prev.slug}`}>
+                            <a class="ln-pager-card" href={lessonHref(course, prev.slug)}>
                                 <small>← Previous</small>
                                 <strong set:html={titleHtml(prev.title)} />
                             </a>
@@ -57,7 +61,7 @@ const { prev, next } = lesson;
                     )}
                     {next && (
                         next.ready ? (
-                            <a class="ln-pager-card is-next" href={`/learn/${next.slug}`}>
+                            <a class="ln-pager-card is-next" href={lessonHref(course, next.slug)}>
                                 <small>Next →</small>
                                 <strong set:html={titleHtml(next.title)} />
                             </a>

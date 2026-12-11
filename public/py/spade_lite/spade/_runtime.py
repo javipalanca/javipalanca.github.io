@@ -38,6 +38,24 @@ async def wait_until_finished(agents):
         await agent._stopped.wait()
 
 
+async def start_agents(agents, barrier=False, timeout=None):
+    """Start several agents. With barrier=True their behaviours begin together,
+    once every agent has started, so none writes to an agent that is not there yet."""
+    if not isinstance(agents, list):
+        agents = [agents]
+    if not barrier:
+        # each agent begins as soon as it is connected, while the next ones may
+        # still be connecting (here, deterministically, in the order of the list)
+        for agent in agents:
+            await agent.start()
+        return
+    for agent in agents:
+        agent.waiting_at_barrier = True
+    await asyncio.gather(*(agent.start() for agent in agents))
+    for agent in agents:
+        agent._begin()
+
+
 def deliver(message):
     """Route a message to its receiver, if that agent is online."""
     target = runtime.online.get(message.to.bare)

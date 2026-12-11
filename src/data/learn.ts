@@ -142,22 +142,133 @@ export const sections: Section[] = [
   },
 ];
 
-export const allLessons = sections.flatMap((section, sectionIndex) =>
-  section.lessons.map((lesson) => ({ ...lesson, section, sectionIndex })),
-);
+// The advanced course: everything the first course leaves out, for people who
+// finished it. Its lessons live under src/pages/learn/advanced/<slug>.astro.
+export const advancedSections: Section[] = [
+  {
+    id: "inside-your-agents",
+    title: "Inside your agents",
+    blurb: "The event bus, the web interface in depth, live logs and OpenTelemetry traces.",
+    icon: "eye",
+    color: "#2f6bff",
+    lessons: [
+      { slug: "event-bus", title: "The event bus", minutes: 7, exercises: 3, ready: true },
+      { slug: "web-interface-in-depth", title: "The web interface, in depth", minutes: 7, exercises: 3, ready: true },
+      { slug: "logs-and-process-view", title: "Logs and the view of the whole process", minutes: 6, exercises: 3, ready: true },
+      { slug: "opentelemetry", title: "Tracing with OpenTelemetry", minutes: 7, exercises: 3, ready: true },
+    ],
+  },
+  {
+    id: "building-on-spade",
+    title: "Building on SPADE",
+    blurb: "Barriers, your agent's own web app, the container and writing plugins.",
+    icon: "bricks",
+    color: "#10b981",
+    lessons: [
+      { slug: "barriers", title: "Starting together: barriers", minutes: 6, exercises: 3 },
+      { slug: "own-web-app", title: "Your agent's own web app", minutes: 8, exercises: 3 },
+      { slug: "container-and-async", title: "The container and the async API", minutes: 7, exercises: 3 },
+      { slug: "writing-a-plugin", title: "Writing a plugin", minutes: 8, exercises: 3 },
+    ],
+  },
+  {
+    id: "robust-communication",
+    title: "Robust communication",
+    blurb: "Where messages go, FIPA-ACL conversations, presence for real, files and many agents.",
+    icon: "chat-square-dots",
+    color: "#f59e0b",
+    lessons: [
+      { slug: "message-routing", title: "Where messages go", minutes: 6, exercises: 3 },
+      { slug: "fipa-conversations", title: "FIPA-ACL conversations", minutes: 7, exercises: 3 },
+      { slug: "presence-in-depth", title: "Presence, for real", minutes: 7, exercises: 3 },
+      { slug: "files-and-many-agents", title: "Files and many agents", minutes: 6, exercises: 3 },
+    ],
+  },
+  {
+    id: "advanced-bdi",
+    title: "Advanced BDI",
+    blurb: "Debugging BDI agents, mixing AgentSpeak with Python and agents that talk.",
+    icon: "lightbulb",
+    color: "#ec4899",
+    lessons: [
+      { slug: "bdi-debugging", title: "Debugging a BDI agent", minutes: 7, exercises: 3 },
+      { slug: "bdi-and-python", title: "BDI meets Python", minutes: 7, exercises: 3 },
+      { slug: "bdi-communication", title: "BDI agents talking", minutes: 7, exercises: 3 },
+    ],
+  },
+  {
+    id: "advanced-llm",
+    title: "Advanced LLM agents",
+    blurb: "The LLM inspector, durable conversations, handoffs and swarms, MCP and A2A.",
+    icon: "stars",
+    color: "#8b5cf6",
+    lessons: [
+      { slug: "llm-inspector", title: "The LLM inspector, tokens and cost", minutes: 7, exercises: 3 },
+      { slug: "durable-conversations", title: "Durable conversations", minutes: 8, exercises: 3 },
+      { slug: "handoffs-and-swarms", title: "Handoffs, swarms and a directory of agents", minutes: 8, exercises: 3 },
+      { slug: "mcp-and-a2a", title: "Beyond XMPP: MCP and A2A", minutes: 7, exercises: 3 },
+    ],
+  },
+  {
+    id: "advanced-project",
+    title: "Final project",
+    blurb: "A market of BDI and LLM agents, debugged and traced from end to end.",
+    icon: "trophy",
+    color: "#14b8a6",
+    lessons: [{ slug: "advanced-capstone", title: "Advanced capstone", minutes: 15, exercises: 3 }],
+  },
+];
 
+export interface Course {
+  id: "basics" | "advanced";
+  title: string;
+  /** Path of the landing page; lessons are at `${base}/${slug}`. */
+  base: string;
+  sections: Section[];
+}
+
+export const courses: Record<Course["id"], Course> = {
+  basics: { id: "basics", title: "Learn SPADE", base: "/learn", sections },
+  advanced: { id: "advanced", title: "Advanced SPADE", base: "/learn/advanced", sections: advancedSections },
+};
+
+function lessonsOf(course: Course) {
+  return course.sections.flatMap((section, sectionIndex) =>
+    section.lessons.map((lesson) => ({ ...lesson, section, sectionIndex })),
+  );
+}
+
+// Progress is stored by slug, so a slug can only be used once in all courses.
+const seen = new Set<string>();
+for (const course of Object.values(courses)) {
+  for (const lesson of lessonsOf(course)) {
+    if (seen.has(lesson.slug)) throw new Error(`Lesson slug used twice: ${lesson.slug}`);
+    seen.add(lesson.slug);
+  }
+}
+
+export const allLessons = lessonsOf(courses.basics);
 export const totalLessons = allLessons.length;
 export const firstLesson = allLessons.find((l) => l.ready)!;
 
-export function getLesson(slug: string) {
-  const index = allLessons.findIndex((l) => l.slug === slug);
+export const advancedLessons = lessonsOf(courses.advanced);
+export const totalAdvancedLessons = advancedLessons.length;
+
+export function lessonHref(course: Course["id"], slug: string) {
+  return `${courses[course].base}/${slug}`;
+}
+
+export function getLesson(slug: string, course: Course["id"] = "basics") {
+  const lessons = lessonsOf(courses[course]);
+  const index = lessons.findIndex((l) => l.slug === slug);
   if (index === -1) throw new Error(`Unknown lesson slug: ${slug}`);
   return {
-    ...allLessons[index],
+    ...lessons[index],
     index,
     number: index + 1,
-    prev: allLessons[index - 1],
-    next: allLessons[index + 1],
+    total: lessons.length,
+    prev: lessons[index - 1],
+    next: lessons[index + 1],
   };
 }
 

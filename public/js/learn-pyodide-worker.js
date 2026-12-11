@@ -15,7 +15,7 @@ const PYODIDE_URL = 'https://cdn.jsdelivr.net/pyodide/v0.26.4/full/';
 const SHIM_URL = new URL('../py/spade_lite/', self.location.href);
 // spade-lite: SPADE itself, plus the SPADE-LLM plugin with a simulated model.
 const SHIM_PACKAGES = {
-    spade: ['__init__.py', '_runtime.py', 'jid.py', 'message.py', 'template.py', 'presence.py', 'behaviour.py', 'agent.py', 'fipa_message.py'],
+    spade: ['__init__.py', '_runtime.py', 'jid.py', 'message.py', 'template.py', 'presence.py', 'events.py', 'behaviour.py', 'agent.py', 'fipa_message.py'],
     spade_llm: [
         '__init__.py',
         '_toy_model.py',

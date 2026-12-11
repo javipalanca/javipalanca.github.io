@@ -11,7 +11,7 @@ const out = (text: string): TraceStep => ({ kind: 'print', text });
 
 const captions = [
     'A multi-agent system fails quietly. A message that nobody receives raises no error: the program just… does less than it should.',
-    '<strong>Look inside.</strong> Every agent can serve a web page that shows its behaviours, its contacts and the messages it has exchanged.',
+    '<strong>Look inside.</strong> Every agent can serve live web pages: its behaviours, its contacts, and the messages and conversations it has had.',
     '<strong>Listen.</strong> SPADE logs what it does. Turning the log up shows each message that matched no behaviour.',
     '<strong>Test.</strong> An agent is tested the way it is used: another agent sends it a message and checks the reply.',
 ];
@@ -238,9 +238,11 @@ const challenges: Challenge[] = [
         </p>
         <pre class="ln-code">{webSnippet}</pre>
         <p>
-            The page shows the agent's behaviours and whether each one is still running, its contacts and
-            their presence, and the messages it has sent and received. You can even send it a message or
-            stop a behaviour from there. Give each agent its own port.
+            Its pages update live as the agent works: a dashboard with its behaviours, contacts and recent
+            activity; each behaviour with its template (and the diagram of an FSM); and every message sent
+            and received, grouped into conversations, with a warning on those that no behaviour took. You can
+            also send it a message, change its presence or stop a behaviour from there. Give each agent its
+            own port.
         </p>
 
         <h2>Logging</h2>
