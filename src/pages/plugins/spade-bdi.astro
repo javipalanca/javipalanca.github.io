@@ -44,13 +44,18 @@ import Breadcrumb from '../../components/Breadcrumb.astro';
                     <div class="info-card plugin-section animate-on-scroll stagger-1">
                         <h2 class="mb-4">What is SPADE BDI?</h2>
                         <p class="lead">
-                            SPADE BDI is a comprehensive plugin for SPADE 3+ that implements the Belief-Desire-Intention cognitive architecture, 
+                            SPADE BDI is a comprehensive plugin for SPADE 4.2+ that implements the Belief-Desire-Intention cognitive architecture, 
                             enabling agents to parse and execute AgentSpeak(L) programs with sophisticated reasoning capabilities.
                         </p>
                         <p>
                             Built on Bratman's BDI model, this framework creates <strong>hybrid agents</strong> that combine reactive behaviors with 
                             deliberative reasoning. Agents maintain a <strong>belief base</strong> (knowledge about the world), pursue 
                             <strong>goals</strong> (desired states), and execute <strong>plans</strong> through structured intention stacks.
+                        </p>
+                        <p>
+                            With SPADE 4.3, the web interface of each agent includes a <strong>BDI inspector</strong>: its beliefs,
+                            intentions, plans and program, a live trace of the reasoning, and controls to add beliefs, achieve goals,
+                            pause, run step by step and reload the program.
                         </p>
                         <div class="code-example mt-4">
                             <h5>Agent Creation Example:</h5>
