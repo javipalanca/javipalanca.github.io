@@ -1,0 +1,256 @@
+---
+import LearnLayout from '../../../layouts/LearnLayout.astro';
+import StepPlayer from '../../../components/learn/StepPlayer.astro';
+import Challenges from '../../../components/learn/Challenges.astro';
+import type { Challenge } from '../../../components/learn/Challenges.astro';
+import LiveCodeRunner from '../../../components/LiveCodeRunner.astro';
+import type { TraceStep } from '../../../components/LiveCodeRunner.astro';
+
+const slug = 'durable-conversations';
+
+const captions: string[] = [
+    "<strong>Several conversations at once.</strong> Each conversation (each <code>thread</code>) is handled in its own task: a slow one does not make the others wait.",
+    "<strong>A tool asks a person.</strong> <code>ctx.interrupt(\"For how many people?\")</code> sends the question and pauses that conversation. The rest go on.",
+    "<strong>Saved.</strong> With a <code>conversation_store</code>, the conversation and its pending question survive a restart of the agent.",
+    "<strong>Answered.</strong> The reply of the person, the web page, or <code>answer_interrupt()</code> resumes it: the tool runs again and gets the answer."
+];
+
+const concurrentSnippet = "assistant = LLMAgent(\n    \"assistant@localhost\", \"secret\", provider=provider,\n    concurrent_conversations=True,    # the default: one task per conversation\n)";
+
+const storeSnippet = "from spade_llm import SQLiteConversationStore\n\nassistant = LLMAgent(\n    \"assistant@localhost\", \"secret\", provider=provider, tools=[book_table],\n    conversation_store=SQLiteConversationStore(\"conversations.db\"),\n    max_conversations=1000,           # the rest stay in the store, not in memory\n)";
+
+const approvalSnippet = "def large(to: str, amount: float) -> bool:\n    return amount > 100\n\n@tool(requires_approval=large)        # only the large payments need a yes\ndef pay(to: str, amount: float) -> str:\n    \"\"\"Pay an amount in EUR.\"\"\"\n    ...";
+
+const streamSnippet = "assistant = LLMAgent(\"assistant@localhost\", \"secret\", provider=provider,\n                     stream=True, stream_interval=0.2)\nchat = ChatAgent(\"user@localhost\", \"secret\", target_agent_jid=\"assistant@localhost\",\n                 on_stream_chunk=lambda text, sender: print(text, end=\"\", flush=True))";
+
+const exampleCode = "import asyncio\n\nimport spade\nfrom spade.agent import Agent\nfrom spade.behaviour import CyclicBehaviour\nfrom spade.message import Message\nfrom spade_llm import LLMAgent, ScriptedProvider, ToolContext, tool, tool_call\n\n\n@tool\ndef book_table(restaurant: str, ctx: ToolContext) -> str:\n    \"\"\"Book a table in a restaurant.\"\"\"\n    people = ctx.interrupt(\"For how many people?\")   # pauses the conversation\n    return f\"Table for {people} at {restaurant}\"\n\n\nclass Listen(CyclicBehaviour):\n    async def run(self):\n        msg = await self.receive(timeout=10)\n        if msg:\n            if msg.get_metadata(\"message_type\") == \"interrupt\":\n                print(\"customer got a question of kind\", msg.get_metadata(\"interrupt_kind\"))\n            else:\n                print(\"customer got:\", msg.body)\n\n\nasync def main():\n    provider = ScriptedProvider([\n        tool_call(\"book_table\", restaurant=\"La Pepica\"),\n        lambda messages, tools: f\"Done! {messages[-1]['content']}.\",   # the result of the tool\n    ])\n    assistant = LLMAgent(\"assistant@localhost\", \"secret\", provider=provider, tools=[book_table])\n    customer = Agent(\"customer@localhost\", \"secret\")\n    customer.add_behaviour(Listen())\n    await spade.start_agents([assistant, customer], barrier=True)\n\n    request = Message(to=\"assistant@localhost\", body=\"Book a table at La Pepica\", thread=\"dinner\")\n    request.set_metadata(\"message_type\", \"llm\")\n    await customer.send(request)\n    await asyncio.sleep(1)\n\n    for pending in assistant.get_pending_interrupts():\n        print(\"waiting:\", pending.question, \"· asked to\", pending.to)\n        await assistant.llm_behaviour.answer_interrupt(pending.interrupt_id, \"4\")   # as the web page does\n    await asyncio.sleep(1)\n\n    print(\"still waiting:\", len(assistant.get_pending_interrupts()))\n    print(\"state:\", assistant.get_conversation_state(\"dinner\")[\"state\"])\n    await assistant.stop()\n    await customer.stop()\n\n\nif __name__ == \"__main__\":\n    spade.run(main(), embedded_xmpp_server=True)\n";
+
+const exampleTrace: TraceStep[] = [
+    {
+        "kind": "cmd",
+        "text": "uv run booking.py"
+    },
+    {
+        "kind": "msg",
+        "dir": "out",
+        "text": "llm · Book a table at La Pepica"
+    },
+    {
+        "kind": "msg",
+        "dir": "in",
+        "text": "interrupt · For how many people?"
+    },
+    {
+        "kind": "print",
+        "text": "customer got a question of kind input"
+    },
+    {
+        "kind": "print",
+        "text": "waiting: For how many people? · asked to customer@localhost"
+    },
+    {
+        "kind": "info",
+        "text": "answer_interrupt(…, \"4\")"
+    },
+    {
+        "kind": "msg",
+        "dir": "in",
+        "text": "llm · Done! Table for 4 at La Pepica."
+    },
+    {
+        "kind": "print",
+        "text": "customer got: Done! Table for 4 at La Pepica."
+    },
+    {
+        "kind": "print",
+        "text": "still waiting: 0"
+    },
+    {
+        "kind": "print",
+        "text": "state: active"
+    }
+];
+
+const challenges: Challenge[] = [
+    {
+        "type": "code",
+        "id": "answer",
+        "prompt": "The assistant asks how many people will come, and the conversation waits. <strong>Answer the pending question from your code: you are 2 people.</strong>",
+        "filename": "booking.py",
+        "command": "uv run booking.py",
+        "starter": "import asyncio\n\nimport spade\nfrom spade.agent import Agent\nfrom spade.behaviour import CyclicBehaviour\nfrom spade.message import Message\nfrom spade_llm import LLMAgent, ScriptedProvider, ToolContext, tool, tool_call\n\n\n@tool\ndef book_table(restaurant: str, ctx: ToolContext) -> str:\n    \"\"\"Book a table in a restaurant.\"\"\"\n    people = ctx.interrupt(\"For how many people?\")   # pauses the conversation\n    return f\"Table for {people} at {restaurant}\"\n\n\nclass Listen(CyclicBehaviour):\n    async def run(self):\n        msg = await self.receive(timeout=10)\n        if msg:\n            if msg.get_metadata(\"message_type\") == \"interrupt\":\n                print(\"customer got a question of kind\", msg.get_metadata(\"interrupt_kind\"))\n            else:\n                print(\"customer got:\", msg.body)\n\n\nasync def main():\n    provider = ScriptedProvider([\n        tool_call(\"book_table\", restaurant=\"Casa Carmela\"),\n        lambda messages, tools: f\"Done! {messages[-1]['content']}.\",   # the result of the tool\n    ])\n    assistant = LLMAgent(\"assistant@localhost\", \"secret\", provider=provider, tools=[book_table])\n    customer = Agent(\"customer@localhost\", \"secret\")\n    customer.add_behaviour(Listen())\n    await spade.start_agents([assistant, customer], barrier=True)\n\n    request = Message(to=\"assistant@localhost\", body=\"Book a table at Casa Carmela\", thread=\"dinner\")\n    request.set_metadata(\"message_type\", \"llm\")\n    await customer.send(request)\n    await asyncio.sleep(1)\n\n    for pending in assistant.get_pending_interrupts():\n        print(\"waiting:\", pending.question)\n        # TODO: answer it: we are 2 people\n    await asyncio.sleep(1)\n    await assistant.stop()\n    await customer.stop()\n\n\nif __name__ == \"__main__\":\n    spade.run(main(), embedded_xmpp_server=True)\n",
+        "solution": "import asyncio\n\nimport spade\nfrom spade.agent import Agent\nfrom spade.behaviour import CyclicBehaviour\nfrom spade.message import Message\nfrom spade_llm import LLMAgent, ScriptedProvider, ToolContext, tool, tool_call\n\n\n@tool\ndef book_table(restaurant: str, ctx: ToolContext) -> str:\n    \"\"\"Book a table in a restaurant.\"\"\"\n    people = ctx.interrupt(\"For how many people?\")   # pauses the conversation\n    return f\"Table for {people} at {restaurant}\"\n\n\nclass Listen(CyclicBehaviour):\n    async def run(self):\n        msg = await self.receive(timeout=10)\n        if msg:\n            if msg.get_metadata(\"message_type\") == \"interrupt\":\n                print(\"customer got a question of kind\", msg.get_metadata(\"interrupt_kind\"))\n            else:\n                print(\"customer got:\", msg.body)\n\n\nasync def main():\n    provider = ScriptedProvider([\n        tool_call(\"book_table\", restaurant=\"Casa Carmela\"),\n        lambda messages, tools: f\"Done! {messages[-1]['content']}.\",   # the result of the tool\n    ])\n    assistant = LLMAgent(\"assistant@localhost\", \"secret\", provider=provider, tools=[book_table])\n    customer = Agent(\"customer@localhost\", \"secret\")\n    customer.add_behaviour(Listen())\n    await spade.start_agents([assistant, customer], barrier=True)\n\n    request = Message(to=\"assistant@localhost\", body=\"Book a table at Casa Carmela\", thread=\"dinner\")\n    request.set_metadata(\"message_type\", \"llm\")\n    await customer.send(request)\n    await asyncio.sleep(1)\n\n    for pending in assistant.get_pending_interrupts():\n        print(\"waiting:\", pending.question)\n        await assistant.llm_behaviour.answer_interrupt(pending.interrupt_id, \"2\")\n    await asyncio.sleep(1)\n    await assistant.stop()\n    await customer.stop()\n\n\nif __name__ == \"__main__\":\n    spade.run(main(), embedded_xmpp_server=True)\n",
+        "expected": [
+            "customer got a question of kind input",
+            "waiting: For how many people?",
+            "customer got: Done! Table for 2 at Casa Carmela."
+        ],
+        "checks": [
+            {
+                "pattern": "answer_interrupt",
+                "message": "answer the question with answer_interrupt()."
+            }
+        ],
+        "hint": "Each pending question has an <code>interrupt_id</code>: <code>await assistant.llm_behaviour.answer_interrupt(pending.interrupt_id, \"2\")</code>."
+    },
+    {
+        "type": "choice",
+        "id": "side-effects",
+        "prompt": "A tool sends an email and then calls <code>ctx.interrupt(\"Send a copy to your boss?\")</code>. The person answers yes. What happens?",
+        "options": [
+            "The tool goes on after the interrupt: one email.",
+            "The tool runs again from the start: the first email is sent twice.",
+            "The answer is lost, because the tool already returned.",
+            "The model sends the email again."
+        ],
+        "answer": 1,
+        "explain": "The tool runs again and <code>interrupt()</code> returns the answer the second time. Ask first and act afterwards: anything before the interrupt runs twice.",
+        "hint": "Where does the tool start when the answer arrives?"
+    },
+    {
+        "type": "choice",
+        "id": "restart",
+        "prompt": "An assistant with a <code>SQLiteConversationStore</code> is waiting for an answer when its machine is restarted. The person answers an hour later. What happens?",
+        "options": [
+            "The question is lost: the person has to start again.",
+            "The new agent loads the conversation and its pending question from the store, and the answer resumes it.",
+            "The answer is accepted only if the agent did not stop.",
+            "The store keeps the history, but not the pending questions."
+        ],
+        "answer": 1,
+        "explain": "The store keeps the history, the state of the tools, the tokens and the pending questions. A conversation is loaded from the store when one of its messages arrives.",
+        "hint": "What does the store save after every message?"
+    }
+];
+---
+
+<LearnLayout
+    slug={slug}
+    course="advanced"
+    description="Conversations that last: an LLM agent answers several conversations at the same time, keeps them in a conversation store across restarts, pauses a conversation while a tool asks a person (ctx.interrupt, approvals, answer_interrupt), and streams its answers."
+>
+    <StepPlayer captions={captions}>
+        <svg class="ln-scene" viewBox="0 0 640 250" role="img" aria-label="Animation: an LLM agent handles several conversations at once; one of them pauses while a tool asks a person, is saved, and resumes when the answer arrives.">
+
+            <g class="ln-sc-agent" transform="translate(320 125)" style="--c:#8b5cf6"><circle r="32" /><text class="ln-sc-glyph" y="11">✦</text><text class="ln-sc-label" y="54">assistant</text></g>
+            <g class="l44-lane"><rect class="ln-sc-box" x="20" y="30" width="200" height="34" rx="8" /><text class="ln-sc-note" x="120" y="52">thread "dinner"</text></g>
+            <g class="l44-lane"><rect class="ln-sc-box" x="20" y="108" width="200" height="34" rx="8" /><text class="ln-sc-note" x="120" y="130">thread "flight"</text></g>
+            <g class="l44-lane"><rect class="ln-sc-box" x="20" y="186" width="200" height="34" rx="8" /><text class="ln-sc-note" x="120" y="208">thread "hotel"</text></g>
+            <path class="ln-sc-link" d="M 220 47 L 290 110" /><path class="ln-sc-link" d="M 220 125 L 288 125" /><path class="ln-sc-link" d="M 220 203 L 290 140" />
+            <g class="ln-sv ln-s2 ln-s3 ln-s4"><g class="ln-sc-agent" transform="translate(560 60)" style="--c:#f59e0b"><circle r="24" /><text class="ln-sc-glyph" y="9">☺</text><text class="ln-sc-label" y="44">customer</text></g></g>
+            <g class="ln-sv ln-s2"><text class="ln-sc-note" x="450" y="40">For how many people?</text><text class="l44-pause" x="120" y="22">⏸ waiting</text></g>
+            <g class="ln-sv ln-s3"><rect class="ln-sc-box" x="440" y="165" width="180" height="50" rx="8" /><text class="ln-sc-note" x="530" y="186">conversations.db</text><text class="ln-sc-note" x="530" y="204">history · question</text><text class="l44-pause" x="120" y="22">⏸ saved</text></g>
+            <g class="ln-sv ln-s4"><text class="ln-sc-note" x="450" y="40">4</text><text class="ln-sc-label" x="450" y="110">Table for 4 at La Pepica</text></g>
+        </svg>
+    </StepPlayer>
+
+    <div class="ln-prose">
+        <p>
+            In the first course a conversation was short: a question, maybe a tool, an answer. Real assistants
+            talk with many people at once, wait hours for a person to answer, and must not forget everything when
+            they are restarted. This lesson is about conversations that last.
+        </p>
+
+        <h2>Many conversations at once</h2>
+        <pre class="ln-code">{concurrentSnippet}</pre>
+        <p>
+            A conversation is a <code>thread</code>. An <code>LLMAgent</code> handles each message in its own
+            task, so a slow model or tool in one conversation does not delay the others. The messages of the
+            <em>same</em> conversation are still handled one at a time, in order, so its history is always
+            consistent.
+        </p>
+
+        <h2>Pausing a conversation</h2>
+        <p>
+            A tool that needs a person calls <code>ctx.interrupt(question)</code>. The agent sends the question
+            (to the sender, to <code>interrupt_to</code>, or to <code>to=</code>) and that conversation waits. When
+            the answer arrives, <strong>the tool runs again from the start</strong> and <code>interrupt()</code>
+            returns the answer, so the code before it must not have side effects.
+            <code>get_pending_interrupts()</code> lists the questions waiting, and
+            <code>answer_interrupt()</code> answers one on behalf of the person, as the inspector page does.
+        </p>
+    </div>
+
+    <LiveCodeRunner
+        filename="booking.py"
+        code={exampleCode}
+        runCommand="uv run booking.py"
+        agents={[
+    {
+        "id": "customer",
+        "label": "customer@localhost",
+        "icon": "person",
+        "color": "#f59e0b"
+    },
+    {
+        "id": "assistant",
+        "label": "assistant@localhost",
+        "icon": "stars",
+        "color": "#8b5cf6"
+    }
+]}
+        trace={exampleTrace}
+    />
+
+    <div class="ln-prose">
+        <p>
+            The question reached the customer as a message of type <code>interrupt</code>, whose thread is the id
+            of the question: a reply in that thread, from the person who was asked, is the answer. Here the code
+            answered for them. The tool ran again, got <code>"4"</code>, and the model wrote the answer with its
+            result. The conversation is still active: the customer can go on.
+        </p>
+
+        <h2>Approvals</h2>
+        <pre class="ln-code">{approvalSnippet}</pre>
+        <p>
+            A tool with <code>requires_approval</code> asks before each call (or only when the function says so).
+            The person sees the tool and its arguments and answers <code>yes</code> to run it; any other answer
+            rejects the call, and the model is told the answer, so it can react to "no, only 100 EUR".
+        </p>
+
+        <h2>Surviving a restart</h2>
+        <pre class="ln-code">{storeSnippet}</pre>
+        <p>
+            With a store, each conversation is saved after every message: its history, the state of its tools,
+            its limits, its tokens and its pending questions. A new agent with the same store goes on where the
+            old one was. <code>InMemoryConversationStore</code> is for tests, <code>SQLiteConversationStore</code>
+            for one machine, <code>RedisConversationStore</code> for several.
+        </p>
+
+        <h2>Streaming</h2>
+        <pre class="ln-code">{streamSnippet}</pre>
+        <p>
+            With <code>stream=True</code> the text arrives while the model writes it, as messages of type
+            <code>llm_stream</code>, followed by the complete answer. Agents that do not know about streaming only
+            see the complete answer. Answers with a structured output, output guardrails or a routing function are
+            not streamed, because they need the whole text first.
+        </p>
+
+        <div class="ln-callout">
+            <i class="bi bi-lightbulb"></i>
+            <p>
+                <strong>Key idea</strong>
+                A conversation can wait for a person as long as needed: the other conversations go on, and a store keeps it across restarts.
+            </p>
+        </div>
+
+        <div class="ln-callout" style="--c: #f59e0b">
+            <i class="bi bi-exclamation-triangle"></i>
+            <p>
+                <strong>Watch out</strong>
+                When the answer arrives, the tool runs <strong>again from the start</strong>. Anything it did before <code>ctx.interrupt()</code> happens twice: keep that part free of side effects.
+            </p>
+        </div>
+    </div>
+
+    <Challenges slug={slug} items={challenges} />
+</LearnLayout>
+
+<style is:global>
+    .ln-scene text.l44-pause {
+        fill: #f59e0b;
+        font-size: 12px;
+        font-weight: 600;
+        text-anchor: middle;
+    }
+</style>

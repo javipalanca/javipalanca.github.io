@@ -1,0 +1,438 @@
+---
+import LearnLayout from '../../../layouts/LearnLayout.astro';
+import StepPlayer from '../../../components/learn/StepPlayer.astro';
+import Challenges from '../../../components/learn/Challenges.astro';
+import type { Challenge } from '../../../components/learn/Challenges.astro';
+import LiveCodeRunner from '../../../components/LiveCodeRunner.astro';
+import type { TraceStep } from '../../../components/LiveCodeRunner.astro';
+
+const slug = 'event-bus';
+const out = (text: string): TraceStep => ({ kind: 'print', text });
+
+const captions = [
+    'An agent is busy: its behaviours start and end, it sends messages, it receives others — and some of them no behaviour wants.',
+    '<strong>Everything is published.</strong> Each of those things becomes an <em>event</em> in the agent\'s bus, <code>agent.events</code>, with a kind, a time and its details.',
+    '<strong>Look back.</strong> <code>events.list()</code> returns the events kept, filtered by kind: <code>"message"</code> means every <code>message.*</code> event.',
+    '<strong>Follow them live.</strong> <code>subscribe()</code> for a coroutine, <code>add_listener()</code> for a function. The web interface, the logs page and OpenTelemetry read this same bus.',
+];
+
+const chips = [
+    { y: 52, label: 'behaviour.started', c: '#10b981' },
+    { y: 88, label: 'message.received', c: '#2f6bff' },
+    { y: 124, label: 'message.unmatched', c: '#ef4444' },
+    { y: 160, label: 'shop.order', c: '#f59e0b' },
+    { y: 196, label: 'message.sent', c: '#2f6bff' },
+];
+
+const readers = [
+    { y: 60, label: 'list(kinds=…)', note: 'look back', steps: 'ln-s3' },
+    { y: 125, label: 'subscribe()', note: 'async for event in …', steps: 'ln-s4' },
+    { y: 190, label: 'web interface', note: 'same bus', steps: 'ln-s4' },
+];
+
+const listSnippet = `for event in agent.events.list(kinds=["message", "behaviour.ended"], limit=20):
+    print(event.id, event.time, event.kind, event.data)
+
+event.message          # the Message of a message.* event (None for the others)
+event.to_dict()        # the event as JSON: what the web API sends`;
+
+const subscribeSnippet = `# a coroutine: wait for the next events
+with agent.events.subscribe(kinds=["presence"]) as subscription:
+    async for event in subscription:
+        print(event.kind, event.data)
+
+# a plain function, called for each new event (keep it short!)
+agent.events.add_listener(lambda event: print(event.kind))`;
+
+const publishSnippet = `self.agent.events.publish("shop.order", item=msg.body, price=12)`;
+
+const exampleCode = `import spade
+from spade.agent import Agent
+from spade.behaviour import CyclicBehaviour, OneShotBehaviour
+from spade.message import Message
+from spade.template import Template
+
+
+class Shop(Agent):
+    class Orders(CyclicBehaviour):
+        async def run(self):
+            msg = await self.receive(timeout=1)
+            if msg:
+                self.agent.events.publish("shop.order", item=msg.body)
+                await self.send(msg.make_reply())
+
+    async def setup(self):
+        self.add_behaviour(self.Orders(), Template(metadata={"performative": "request"}))
+
+
+class Client(Agent):
+    class Buy(OneShotBehaviour):
+        async def run(self):
+            for body, performative in [("tea", "request"), ("hello", "inform")]:
+                msg = Message(to="shop@localhost", body=body)
+                msg.set_metadata("performative", performative)
+                await self.send(msg)
+            await self.receive(timeout=1)
+            await self.agent.stop()
+
+    async def setup(self):
+        self.add_behaviour(self.Buy())
+
+
+def show(event):
+    if event.matches(["message"]):
+        print(event.kind, "·", event.message.body)
+
+
+async def main():
+    shop = Shop("shop@localhost", "secret")
+    client = Client("client@localhost", "secret")
+    await shop.start()
+
+    # print each message event of the shop as it happens
+    shop.events.add_listener(show)
+
+    await client.start()
+    await spade.wait_until_finished(client)
+    await shop.stop()
+
+    for event in shop.events.list(kinds=["message.unmatched"]):
+        print("nobody took:", event.message.body)
+    print("orders:", shop.events.counts["shop.order"])
+
+
+if __name__ == "__main__":
+    spade.run(main(), embedded_xmpp_server=True)`;
+
+const exampleTrace: TraceStep[] = [
+    { kind: 'cmd', text: 'uv run shop.py' },
+    { kind: 'msg', dir: 'in', text: 'request · tea' },
+    out('message.received · tea'),
+    { kind: 'msg', dir: 'in', text: 'inform · hello' },
+    out('message.unmatched · hello'),
+    { kind: 'msg', dir: 'out', text: 'tea' },
+    out('message.sent · tea'),
+    { kind: 'sys', text: 'client stops · shop stops' },
+    out('nobody took: hello'),
+    out('orders: 1'),
+];
+
+const supportHead = `import spade
+from spade.agent import Agent
+from spade.behaviour import CyclicBehaviour, OneShotBehaviour
+from spade.message import Message
+from spade.template import Template
+
+
+class Support(Agent):
+    class Tickets(CyclicBehaviour):
+        async def run(self):
+            msg = await self.receive(timeout=1)
+            if msg:
+                print("ticket:", msg.body)
+
+    async def setup(self):
+        self.add_behaviour(self.Tickets(), Template(metadata={"performative": "request"}))
+
+
+class Customer(Agent):
+    class Write(OneShotBehaviour):
+        async def run(self):
+            for body, performative in [("hi", "inform"), ("printer broken", "request"), ("bye", "inform")]:
+                msg = Message(to="support@localhost", body=body)
+                msg.set_metadata("performative", performative)
+                await self.send(msg)
+            await self.agent.stop()
+
+    async def setup(self):
+        self.add_behaviour(self.Write())
+
+
+async def main():
+    support = Support("support@localhost", "secret")
+    customer = Customer("customer@localhost", "secret")
+    await support.start()
+    await customer.start()
+    await spade.wait_until_finished(customer)
+    await support.stop()
+
+`;
+const mainTail = `
+
+if __name__ == "__main__":
+    spade.run(main(), embedded_xmpp_server=True)
+`;
+
+const sensorHead = `import spade
+from spade.agent import Agent
+from spade.behaviour import OneShotBehaviour
+
+
+class Sensor(Agent):
+    class Read(OneShotBehaviour):
+        async def run(self):
+            for value in [18, 25, 31, 22]:
+                self.agent.events.publish("sensor.reading", value=value)
+`;
+const sensorTail = `
+    async def setup(self):
+        self.add_behaviour(self.Read())
+
+
+async def main():
+    sensor = Sensor("sensor@localhost", "secret")
+    with sensor.events.subscribe(["sensor.alarm"]) as alarms:
+        await sensor.start()
+        while (event := await alarms.get(timeout=1)) is not None:
+            print("alarm", event.data["value"])
+    print("readings:", sensor.events.counts["sensor.reading"])
+    await sensor.stop()
+
+
+if __name__ == "__main__":
+    spade.run(main(), embedded_xmpp_server=True)
+`;
+
+const challenges: Challenge[] = [
+    {
+        type: 'code',
+        id: 'lost',
+        prompt: 'The support agent only takes <code>request</code> messages, so two of the customer\'s messages are lost without a word. After both agents stop, use the support agent\'s events to <strong>print each message that no behaviour took</strong>, as <code>lost: &lt;body&gt;</code>.',
+        filename: 'support.py',
+        command: 'uv run support.py',
+        starter: supportHead + '    # print the body of each message that no behaviour took\n' + mainTail.trimStart(),
+        solution:
+            supportHead +
+            '    for event in support.events.list(kinds=["message.unmatched"]):\n        print("lost:", event.message.body)\n' +
+            mainTail.trimStart(),
+        expected: ['ticket: printer broken', 'lost: hi', 'lost: bye'],
+        checks: [
+            {
+                pattern: 'message\\.unmatched',
+                message: 'read the lost messages from the events of the agent (their kind is message.unmatched), instead of printing them by hand.',
+            },
+        ],
+        hint: 'support.events.list(kinds=["message.unmatched"]) returns those events, oldest first. Each one has the message in event.message.',
+    },
+    {
+        type: 'choice',
+        id: 'kinds',
+        prompt: 'Which events does <code>agent.events.list(kinds=["behaviour"])</code> return?',
+        options: [
+            'Only the events whose kind is exactly <code>behaviour</code>, so none of the ones SPADE publishes.',
+            'Every event whose kind starts with <code>behaviour.</code>: added, started, ended, removed, and the states and transitions of FSMs (<code>behaviour.fsm.*</code>).',
+            'Only <code>behaviour.started</code> and <code>behaviour.ended</code>.',
+            'Every event published while a behaviour was running, whatever its kind.',
+        ],
+        answer: 1,
+        explain: 'A kind matches itself and all its sub-kinds: <code>"behaviour"</code> covers <code>behaviour.added</code> … <code>behaviour.fsm.transition</code>, and <code>"message"</code> covers sent, received and unmatched. Ask for <code>"behaviour.ended"</code> to get just that one.',
+        hint: 'Kinds are dotted names, and the filter works on their first parts.',
+    },
+    {
+        type: 'code',
+        id: 'alarm',
+        prompt: 'The program waits for <code>sensor.alarm</code> events, but the sensor only publishes its readings. Make the sensor <strong>also publish a <code>sensor.alarm</code> event, with the same <code>value</code>, for every reading above 24</strong>.',
+        filename: 'sensor.py',
+        command: 'uv run sensor.py',
+        starter: sensorHead + sensorTail,
+        solution:
+            sensorHead +
+            '                if value > 24:\n                    self.agent.events.publish("sensor.alarm", value=value)\n' +
+            sensorTail,
+        expected: ['alarm 25', 'alarm 31', 'readings: 4'],
+        hint: 'Inside the loop: if value > 24, call self.agent.events.publish("sensor.alarm", value=value). Its keyword arguments become event.data.',
+    },
+];
+---
+
+<LearnLayout
+    slug={slug}
+    course="advanced"
+    description="The event bus of a SPADE agent: the events of its messages and behaviours, how to list them, follow them with subscribe() or a listener, and publish your own. With runnable Python challenges."
+>
+    <StepPlayer captions={captions}>
+        <svg class="ln-scene" viewBox="0 0 640 250" role="img" aria-label="Animation: an agent publishes events in its bus; the events are listed, followed with subscribe and shown by the web interface.">
+            <g class="ln-sc-agent" transform="translate(80 125)">
+                <circle r="30" /><text class="ln-sc-glyph" y="11">♠</text><text class="ln-sc-label" y="52">shop</text>
+            </g>
+
+            <g class="ln-sv ln-s1">
+                <text class="ln-sc-note" x="80" y="40">sends · receives</text>
+                <text class="ln-sc-note" x="80" y="215">starts behaviours</text>
+                <circle class="l29-pulse" cx="80" cy="125" r="40" />
+            </g>
+
+            <g class="ln-sv ln-s2 ln-s3 ln-s4">
+                <rect class="ln-sc-box" x="150" y="28" width="200" height="196" rx="14" />
+                <text class="ln-sc-label" x="250" y="22">agent.events</text>
+                {chips.map((chip, i) => (
+                    <g class:list={['l29-chip', { 'l29-dim': !chip.label.startsWith('message') }]} style={`--c:${chip.c}; --d:${i * 0.12}s`}>
+                        <rect x="165" y={chip.y - 14} width="170" height="26" rx="13" />
+                        <text x="250" y={chip.y + 4}>{chip.label}</text>
+                    </g>
+                ))}
+                <line class="ln-sc-link" x1="112" y1="125" x2="150" y2="125" />
+            </g>
+
+            <g class="ln-sv ln-s3 ln-s4">
+                <line class="ln-sc-link" x1="350" y1="125" x2="410" y2="125" />
+                {readers.map((r) => (
+                    <g class={`ln-sv ${r.steps}`}>
+                        <rect class="ln-sc-box" x="410" y={r.y - 26} width="200" height="52" rx="12" />
+                        <text class="ln-sc-label" x="510" y={r.y - 3}>{r.label}</text>
+                        <text class="ln-sc-note" x="510" y={r.y + 16}>{r.note}</text>
+                    </g>
+                ))}
+            </g>
+        </svg>
+    </StepPlayer>
+
+    <div class="ln-prose">
+        <p>
+            In the first course you learnt to look at an agent through its web page and its log. Both are
+            built on something you can use yourself: the agent's <strong>event bus</strong>. Since SPADE 4.3,
+            everything an agent does is published there as an <em>event</em> — and once you can read those
+            events, you can watch, test and debug agents from your own code.
+        </p>
+
+        <h2>What is published</h2>
+        <p>
+            Every agent has a bus, <code>agent.events</code>, from the moment it is created. SPADE publishes in
+            it:
+        </p>
+        <ul>
+            <li><code>agent.started</code> and <code>agent.stopped</code>;</li>
+            <li><code>message.sent</code>, <code>message.received</code> and <code>message.unmatched</code> — a message that arrived but that <strong>no behaviour's template matched</strong>;</li>
+            <li><code>behaviour.added</code>, <code>behaviour.started</code>, <code>behaviour.ended</code> (with its <code>exit_code</code>) and <code>behaviour.removed</code>, plus <code>behaviour.fsm.state</code> and <code>behaviour.fsm.transition</code>;</li>
+            <li><code>presence.*</code> for the presence of the agent and its contacts, and <code>log</code> for its log records (lesson 3).</li>
+        </ul>
+        <p>
+            Plugins add their own families: SPADE-BDI publishes <code>bdi.*</code> and SPADE-LLM
+            <code>llm.*</code>. Each event has an <code>id</code> (always increasing), a <code>time</code>, a
+            <code>kind</code>, its <code>data</code> and, for messages, the <code>message</code> itself.
+        </p>
+
+        <h2>Looking back</h2>
+        <p>
+            <code>list()</code> returns the events kept, oldest first. A kind matches its sub-kinds, so
+            <code>"message"</code> is every <code>message.*</code> event. <code>since=</code> gives only the
+            events after an id, and <code>limit=</code> the last few:
+        </p>
+        <pre class="ln-code">{listSnippet}</pre>
+        <p>
+            The bus keeps the last 5000 events <em>of each family</em> (the first part of the kind), so a chatty
+            family cannot push the others out. <code>agent.events.counts</code> counts every kind ever
+            published, even events that were already dropped.
+        </p>
+
+        <h2>Following them live</h2>
+        <pre class="ln-code">{subscribeSnippet}</pre>
+        <p>
+            A <strong>subscription</strong> is for coroutines: <code>async for</code> over it, or wait with a timeout
+            using <code>await subscription.get(timeout=1)</code>, which returns <code>None</code> when nothing
+            came. Use it in a <code>with</code> block so it is closed. A <strong>listener</strong> is a plain
+            function that runs inside <code>publish()</code>, for every event: it must be quick, and it must not
+            <code>await</code>.
+        </p>
+
+        <h2>Your own events</h2>
+        <p>
+            Publish what matters to your application, with any keyword arguments as its data. The dashboard of
+            the web interface shows your events in its live activity, next to SPADE's:
+        </p>
+        <pre class="ln-code">{publishSnippet}</pre>
+        <p>
+            Use a dotted kind whose first part is your own family (<code>shop</code>, <code>market</code>…), and
+            values that can be sent as JSON.
+        </p>
+    </div>
+
+    <LiveCodeRunner
+        filename="shop.py"
+        code={exampleCode}
+        runCommand="uv run shop.py"
+        agents={[
+            { id: 'shop', label: 'shop@localhost', icon: 'shop', color: '#2f6bff' },
+            { id: 'client', label: 'client@localhost', icon: 'person', color: '#10b981' },
+        ]}
+        trace={exampleTrace}
+    />
+
+    <div class="ln-prose">
+        <p>
+            The client sends two messages, but the shop's only behaviour has a template for
+            <code>request</code>. The <code>inform</code> arrives and is lost: no exception, no reply. The event
+            <code>message.unmatched</code> is how you find it.
+        </p>
+
+        <div class="ln-callout">
+            <i class="bi bi-lightbulb"></i>
+            <p>
+                <strong>Key idea</strong>
+                The bus turns "what did my agent do?" into data. The same events feed the web pages, your
+                tests and your traces, so a check you write once in Python works everywhere.
+            </p>
+        </div>
+
+        <div class="ln-callout" style="--c: #f59e0b">
+            <i class="bi bi-exclamation-triangle"></i>
+            <p>
+                <strong>Watch out</strong>
+                A real agent also publishes <code>presence.*</code> events while it connects and disconnects,
+                and its behaviours run concurrently. Filter by kind, and don't rely on the order of events
+                that come from different behaviours.
+            </p>
+        </div>
+    </div>
+
+    <Challenges slug={slug} items={challenges} />
+</LearnLayout>
+
+<style is:global>
+    .l29-chip rect {
+        fill: color-mix(in srgb, var(--c) 14%, transparent);
+        stroke: var(--c);
+        stroke-width: 1.5;
+    }
+
+    .l29-chip text {
+        font-size: 12px;
+        font-family: var(--bs-font-monospace, monospace);
+        text-anchor: middle;
+        fill: var(--ln-text);
+    }
+
+    .ln-sp[data-step="2"] .l29-chip {
+        animation: l29-in 0.4s both;
+        animation-delay: var(--d);
+    }
+
+    .ln-sp[data-step="3"] .l29-chip.l29-dim {
+        opacity: 0.3;
+    }
+
+    .l29-pulse {
+        fill: none;
+        stroke: #2f6bff;
+        stroke-width: 2;
+        animation: l29-pulse 1.4s ease-out infinite;
+    }
+
+    @keyframes l29-in {
+        from {
+            opacity: 0;
+            transform: translateX(-12px);
+        }
+    }
+
+    @keyframes l29-pulse {
+        from {
+            opacity: 0.8;
+            r: 30;
+        }
+        to {
+            opacity: 0;
+            r: 52;
+        }
+    }
+</style>

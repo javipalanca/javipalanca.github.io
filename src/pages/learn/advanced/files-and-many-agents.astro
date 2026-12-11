@@ -1,0 +1,221 @@
+---
+import LearnLayout from '../../../layouts/LearnLayout.astro';
+import StepPlayer from '../../../components/learn/StepPlayer.astro';
+import Challenges from '../../../components/learn/Challenges.astro';
+import type { Challenge } from '../../../components/learn/Challenges.astro';
+import LiveCodeRunner from '../../../components/LiveCodeRunner.astro';
+import type { TraceStep } from '../../../components/LiveCodeRunner.astro';
+
+const slug = 'files-and-many-agents';
+
+const captions: string[] = [
+    "Messages are for short contents. A report, an image or a dataset goes another way: <strong>HTTP File Upload</strong>.",
+    "<strong>Upload.</strong> The librarian uploads the file to the HTTP service of the XMPP server and gets a URL.",
+    "<strong>Share the URL.</strong> It sends only the URL, in a message with the performative <code>0363</code>. Each reader downloads the file.",
+    "<strong>Many agents.</strong> Twenty readers, started at a barrier: SPADE limits how many connect at the same time, and they all begin together."
+];
+
+const methodsSnippet = "url = await self.upload_and_send_file(to=\"reader@localhost\", filename=\"report.txt\", input_file=file)\n\nurl = await self.upload_file(filename=\"report.txt\", input_file=file)   # only upload (None if it fails)\nawait self.send_file(to=\"reader@localhost\", url=url)                   # only send the URL\n\nmsg = await self.receive(timeout=10)                                   # Template(metadata={\"performative\": \"0363\"})\npath = await self.download_file(msg.get_metadata(\"url\"), \"downloads\")  # a Path, or None";
+
+const manySnippet = "from spade import StartupOptions\n\nspade.run(main(), startup_options=StartupOptions(max_concurrent_starts=50))\n# or: SPADE_STARTUP_CONCURRENCY=50 SPADE_FD_LIMIT_TARGET=65536 python market.py";
+
+const exampleCode = "import tempfile\nfrom pathlib import Path\n\nimport spade\nfrom spade.agent import Agent\nfrom spade.behaviour import OneShotBehaviour\nfrom spade.template import Template\n\nREADERS = [f\"reader{i}@localhost\" for i in range(20)]\nWORK = Path(tempfile.mkdtemp())\n\n\nclass Librarian(Agent):\n    class Share(OneShotBehaviour):\n        async def run(self):\n            report = WORK / \"report.txt\"\n            report.write_text(\"Sales went up 12%\")\n            with open(report, \"rb\") as file:\n                url = await self.upload_file(filename=\"report.txt\", input_file=file)   # once\n            print(\"uploaded:\", url.rsplit(\"/\", 1)[-1])\n            for reader in READERS:\n                await self.send_file(to=reader, url=url)                            # a URL each\n\n    async def setup(self):\n        self.add_behaviour(self.Share())\n\n\nclass Reader(Agent):\n    class Fetch(OneShotBehaviour):\n        async def run(self):\n            msg = await self.receive(timeout=10)\n            if msg:\n                folder = WORK / self.agent.name\n                folder.mkdir()\n                path = await self.download_file(msg.get_metadata(\"url\"), folder)\n                self.agent.text = path.read_text()\n            await self.agent.stop()\n\n    async def setup(self):\n        self.text = None\n        self.add_behaviour(self.Fetch(), Template(metadata={\"performative\": \"0363\"}))\n\n\nasync def main():\n    readers = [Reader(jid, \"secret\") for jid in READERS]\n    librarian = Librarian(\"librarian@localhost\", \"secret\")\n    await spade.start_agents([librarian, *readers], barrier=True)    # 21 agents, together\n    await spade.wait_until_finished(readers)\n    await librarian.stop()\n\n    texts = {reader.text for reader in readers}\n    print(f\"{len(readers)} readers got: {texts}\")\n\n\nif __name__ == \"__main__\":\n    spade.run(main(), embedded_xmpp_server=True)\n";
+
+const exampleTrace: TraceStep[] = [
+    {
+        "kind": "cmd",
+        "text": "uv run library.py"
+    },
+    {
+        "kind": "sys",
+        "text": "21 agents start · they begin together"
+    },
+    {
+        "kind": "info",
+        "text": "PUT http://localhost:9090/upload/…/report.txt"
+    },
+    {
+        "kind": "print",
+        "text": "uploaded: report.txt"
+    },
+    {
+        "kind": "msg",
+        "dir": "out",
+        "text": "0363 · url → reader0 … reader19"
+    },
+    {
+        "kind": "info",
+        "text": "20 × GET …/report.txt"
+    },
+    {
+        "kind": "print",
+        "text": "20 readers got: {'Sales went up 12%'}"
+    }
+];
+
+const challenges: Challenge[] = [
+    {
+        "type": "code",
+        "id": "url",
+        "prompt": "The reader gets the message of the file, but cannot download it. <strong>Read the URL from the right place.</strong>",
+        "filename": "share.py",
+        "command": "uv run share.py",
+        "starter": "import io\nimport tempfile\n\nimport spade\nfrom spade.agent import Agent\nfrom spade.behaviour import OneShotBehaviour\nfrom spade.template import Template\n\n\nclass Sharer(Agent):\n    class Share(OneShotBehaviour):\n        async def run(self):\n            data = b\"Sales went up 12%\"\n            await self.upload_and_send_file(to=\"reader@localhost\", filename=\"report.txt\", input_file=io.BytesIO(data))\n\n    async def setup(self):\n        self.add_behaviour(self.Share())\n\n\nclass Reader(Agent):\n    class Fetch(OneShotBehaviour):\n        async def run(self):\n            msg = await self.receive(timeout=10)\n            url = msg.body                          # where is the URL of the file?\n            path = await self.download_file(url, tempfile.mkdtemp())\n            print(\"reader got:\", path.read_text())\n\n        async def on_end(self):\n            await self.agent.stop()\n\n    async def setup(self):\n        self.add_behaviour(self.Fetch(), Template(metadata={\"performative\": \"0363\"}))\n\n\nasync def main():\n    reader = Reader(\"reader@localhost\", \"secret\")\n    sharer = Sharer(\"sharer@localhost\", \"secret\")\n    await spade.start_agents([reader, sharer], barrier=True)\n    await spade.wait_until_finished(reader)\n    await sharer.stop()\n\n\nif __name__ == \"__main__\":\n    spade.run(main(), embedded_xmpp_server=True)\n",
+        "solution": "import io\nimport tempfile\n\nimport spade\nfrom spade.agent import Agent\nfrom spade.behaviour import OneShotBehaviour\nfrom spade.template import Template\n\n\nclass Sharer(Agent):\n    class Share(OneShotBehaviour):\n        async def run(self):\n            data = b\"Sales went up 12%\"\n            await self.upload_and_send_file(to=\"reader@localhost\", filename=\"report.txt\", input_file=io.BytesIO(data))\n\n    async def setup(self):\n        self.add_behaviour(self.Share())\n\n\nclass Reader(Agent):\n    class Fetch(OneShotBehaviour):\n        async def run(self):\n            msg = await self.receive(timeout=10)\n            url = msg.get_metadata(\"url\")          # the URL travels in the metadata\n            path = await self.download_file(url, tempfile.mkdtemp())\n            print(\"reader got:\", path.read_text())\n\n        async def on_end(self):\n            await self.agent.stop()\n\n    async def setup(self):\n        self.add_behaviour(self.Fetch(), Template(metadata={\"performative\": \"0363\"}))\n\n\nasync def main():\n    reader = Reader(\"reader@localhost\", \"secret\")\n    sharer = Sharer(\"sharer@localhost\", \"secret\")\n    await spade.start_agents([reader, sharer], barrier=True)\n    await spade.wait_until_finished(reader)\n    await sharer.stop()\n\n\nif __name__ == \"__main__\":\n    spade.run(main(), embedded_xmpp_server=True)\n",
+        "expected": [
+            "reader got: Sales went up 12%"
+        ],
+        "checks": [
+            {
+                "pattern": "get_metadata\\(\\s*[\"']url[\"']",
+                "message": "read the metadata url of the message."
+            }
+        ],
+        "hint": "The body of a 0363 message is empty: the URL is in its metadata."
+    },
+    {
+        "type": "code",
+        "id": "once",
+        "prompt": "The sharer uploads the same dataset once per reader: three uploads of the same bytes. <strong>Upload it once and send its URL to the three readers.</strong>",
+        "filename": "dataset.py",
+        "command": "uv run dataset.py",
+        "starter": "import io\n\nimport spade\nfrom spade.agent import Agent\nfrom spade.behaviour import OneShotBehaviour\nfrom spade.template import Template\n\nREADERS = [\"ana@localhost\", \"bob@localhost\", \"cid@localhost\"]\n\n\nclass Sharer(Agent):\n    class Share(OneShotBehaviour):\n        async def run(self):\n            data = b\"a big dataset\"\n            for reader in READERS:\n                await self.upload_and_send_file(to=reader, filename=\"data.csv\", input_file=io.BytesIO(data))\n\n    async def setup(self):\n        self.add_behaviour(self.Share())\n\n\nclass Reader(Agent):\n    class Fetch(OneShotBehaviour):\n        async def run(self):\n            msg = await self.receive(timeout=10)\n            self.agent.url = msg.get_metadata(\"url\")\n            await self.agent.stop()\n\n    async def setup(self):\n        self.add_behaviour(self.Fetch(), Template(metadata={\"performative\": \"0363\"}))\n\n\nasync def main():\n    readers = [Reader(jid, \"secret\") for jid in READERS]\n    sharer = Sharer(\"sharer@localhost\", \"secret\")\n    await spade.start_agents([sharer, *readers], barrier=True)\n    await spade.wait_until_finished(readers)\n    await sharer.stop()\n    print(\"readers:\", len(readers), \"· uploads:\", len({reader.url for reader in readers}))\n\n\nif __name__ == \"__main__\":\n    spade.run(main(), embedded_xmpp_server=True)\n",
+        "solution": "import io\n\nimport spade\nfrom spade.agent import Agent\nfrom spade.behaviour import OneShotBehaviour\nfrom spade.template import Template\n\nREADERS = [\"ana@localhost\", \"bob@localhost\", \"cid@localhost\"]\n\n\nclass Sharer(Agent):\n    class Share(OneShotBehaviour):\n        async def run(self):\n            data = b\"a big dataset\"\n            url = await self.upload_file(filename=\"data.csv\", input_file=io.BytesIO(data))\n            for reader in READERS:\n                await self.send_file(to=reader, url=url)\n\n    async def setup(self):\n        self.add_behaviour(self.Share())\n\n\nclass Reader(Agent):\n    class Fetch(OneShotBehaviour):\n        async def run(self):\n            msg = await self.receive(timeout=10)\n            self.agent.url = msg.get_metadata(\"url\")\n            await self.agent.stop()\n\n    async def setup(self):\n        self.add_behaviour(self.Fetch(), Template(metadata={\"performative\": \"0363\"}))\n\n\nasync def main():\n    readers = [Reader(jid, \"secret\") for jid in READERS]\n    sharer = Sharer(\"sharer@localhost\", \"secret\")\n    await spade.start_agents([sharer, *readers], barrier=True)\n    await spade.wait_until_finished(readers)\n    await sharer.stop()\n    print(\"readers:\", len(readers), \"· uploads:\", len({reader.url for reader in readers}))\n\n\nif __name__ == \"__main__\":\n    spade.run(main(), embedded_xmpp_server=True)\n",
+        "expected": [
+            "readers: 3 · uploads: 1"
+        ],
+        "hint": "upload_file() returns the URL; send_file(to, url) sends it."
+    },
+    {
+        "type": "choice",
+        "id": "limit",
+        "prompt": "You start 1,000 agents with <code>start_agents(agents, barrier=True)</code> and the default options. What happens?",
+        "options": [
+            "SPADE refuses: at most 100 agents per process.",
+            "At most 100 connect at the same time; the rest wait for a slot. All 1,000 run, and their behaviours begin together.",
+            "The 1,000 connect at once, and some fail because of the limit of open files.",
+            "Only the first 100 begin; the others wait until those stop."
+        ],
+        "answer": 1,
+        "explain": "<code>max_concurrent_starts</code> limits the connections being made, not the agents that run. With <code>barrier=True</code> no behaviour begins until the last of the 1,000 is in.",
+        "hint": "The limit is on connecting."
+    }
+];
+---
+
+<LearnLayout
+    slug={slug}
+    course="advanced"
+    description="Send files between SPADE agents with HTTP File Upload (XEP-0363): upload once and share the URL, download into a folder, select the file messages with a template. And start many agents at once: barriers, connection limits and StartupOptions."
+>
+    <StepPlayer captions={captions}>
+        <svg class="ln-scene" viewBox="0 0 640 250" role="img" aria-label="Animation: one agent uploads a file to the HTTP service of the server once and sends its URL to twenty readers, which download it.">
+
+            <g class="ln-sc-agent" transform="translate(90 125)"><circle r="28" /><text class="ln-sc-glyph" y="10">♠</text><text class="ln-sc-label" y="48">librarian</text></g>
+            <rect class="ln-sc-box" x="250" y="20" width="150" height="56" rx="10" /><text class="ln-sc-label" x="325" y="45">XMPP server</text><text class="ln-sc-note" x="325" y="64">HTTP upload · :9090</text>
+            <g class="ln-sv ln-s1"><text class="l39-file" x="190" y="125">📄 report.txt</text></g>
+            <g class="ln-sv ln-s2 ln-s3 ln-s4"><line class="ln-sc-link" x1="115" y1="105" x2="250" y2="55" /><text class="ln-sc-note" x="150" y="62">upload · once</text></g>
+            <g class="ln-sv ln-s3 ln-s4">
+                <line class="ln-sc-link" x1="120" y1="135" x2="480" y2="135" />
+                <text class="ln-sc-note" x="300" y="128">performative=0363 · url=…/report.txt</text>
+                <line class="ln-sc-link" x1="400" y1="60" x2="510" y2="110" />
+                <text class="ln-sc-note" x="500" y="80">download</text>
+            </g>
+            <g>
+                {Array.from({ length: 20 }, (_, i) => (
+                    <circle class={`l39-reader ${i < 4 ? '' : 'ln-sv ln-s4'}`} cx={510 + (i % 5) * 24} cy={125 + Math.floor(i / 5) * 24} r="8" />
+                ))}
+                <text class="ln-sc-note ln-sv ln-s4" x="560" y="240">20 readers</text>
+            </g>
+        </svg>
+    </StepPlayer>
+
+    <div class="ln-prose">
+        <p>
+            An XMPP message can carry text, not a 20 MB dataset. For files, SPADE uses
+            <a href="https://xmpp.org/extensions/xep-0363.html">HTTP File Upload</a>: the sender uploads the file to an
+            HTTP service of the XMPP server and sends the receiver its URL. The server of SPADE (embedded or
+            <code>spade run</code>) has that service on port 9090; other servers need it switched on (e.g.
+            <code>http_file_share</code> in Prosody).
+        </p>
+        <pre class="ln-code">{methodsSnippet}</pre>
+        <p>
+            The message has the performative <code>0363</code> and the URL in the metadata <code>url</code>, so a
+            template picks the file messages out. The URL can be sent again to other agents while the server keeps
+            the file. Uploads and downloads that fail log the error and return <code>None</code>.
+        </p>
+    </div>
+
+    <LiveCodeRunner
+        filename="library.py"
+        code={exampleCode}
+        runCommand="uv run library.py"
+        agents={[
+    {
+        "id": "librarian",
+        "label": "librarian@localhost",
+        "icon": "book",
+        "color": "#2f6bff"
+    },
+    {
+        "id": "readers",
+        "label": "reader0 … reader19",
+        "icon": "people",
+        "color": "#10b981"
+    }
+]}
+        trace={exampleTrace}
+    />
+
+    <div class="ln-prose">
+        <p>
+            One upload, twenty URLs, twenty downloads: the file never goes through the XMPP messages. Each reader
+            puts it in its own folder, because <code>download_file()</code> keeps the name of the file and needs
+            an existing directory (<code>ValueError</code> otherwise).
+        </p>
+
+        <h2>Many agents</h2>
+        <p>
+            Starting twenty agents, or two thousand, is the same code. Each agent opens a connection, so SPADE
+            limits how many connect at the same time (100 by default) and raises the limit of open files of the
+            process if it can. Both can be set:
+        </p>
+        <pre class="ln-code">{manySnippet}</pre>
+        <p>
+            The limit is on connecting, not on how many agents run. With many agents, start them at a barrier, so
+            that none writes to one that is still waiting for its turn to connect.
+        </p>
+
+        <div class="ln-callout">
+            <i class="bi bi-lightbulb"></i>
+            <p>
+                <strong>Key idea</strong>
+                Messages carry the URL; HTTP carries the file. Upload once and share the URL with everyone who needs it.
+            </p>
+        </div>
+
+        <div class="ln-callout" style="--c: #f59e0b">
+            <i class="bi bi-exclamation-triangle"></i>
+            <p>
+                <strong>Watch out</strong>
+                The file lives on the server, not in the message. If the server deletes it (for example, when it restarts), the URL stops working: download what you need to keep.
+            </p>
+        </div>
+    </div>
+
+    <Challenges slug={slug} items={challenges} />
+</LearnLayout>
+
+<style is:global>
+    .ln-scene text.l39-file {
+        font-size: 15px;
+        text-anchor: middle;
+        fill: var(--ln-text);
+    }
+
+    .l39-reader {
+        fill: color-mix(in srgb, #10b981 35%, transparent);
+        stroke: #10b981;
+        stroke-width: 1.5;
+    }
+</style>

@@ -288,7 +288,9 @@ const challenges: Challenge[] = [
         </p>
         <p>
             That is also why <code>main()</code> starts Bob before Alice. A message can only be delivered to
-            an agent that is already running, so the one who listens goes first.
+            an agent that is already running, so the one who listens goes first. With many agents, let SPADE
+            take care of the order: <code>await spade.start_agents([alice, bob], barrier=True)</code> starts
+            them all, and their behaviours only begin once every one of them is ready.
         </p>
 
         <div class="ln-callout" style="--c: #f59e0b">

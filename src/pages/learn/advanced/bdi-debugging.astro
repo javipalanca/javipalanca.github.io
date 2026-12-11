@@ -1,0 +1,250 @@
+---
+import LearnLayout from '../../../layouts/LearnLayout.astro';
+import StepPlayer from '../../../components/learn/StepPlayer.astro';
+import Challenges from '../../../components/learn/Challenges.astro';
+import type { Challenge } from '../../../components/learn/Challenges.astro';
+import LiveCodeRunner from '../../../components/LiveCodeRunner.astro';
+import type { TraceStep } from '../../../components/LiveCodeRunner.astro';
+
+const slug = 'bdi-debugging';
+
+const captions: string[] = [
+    "A BDI agent reasons on its own, in cycles: read a message, handle new beliefs and goals, run one step of an intention. Too fast to follow.",
+    "<strong>Pause and step.</strong> <code>pause_bdi()</code> stops the cycle; <code>await step_bdi()</code> runs exactly one. The inspector follows each step.",
+    "<strong>Reload.</strong> Edit the <code>.asl</code> and <code>reload_asl()</code> it without stopping the agent. With errors, the agent keeps its old program.",
+    "<strong>Every step is an event.</strong> Goals, chosen plans, actions and belief changes are <code>bdi.*</code> events: the inspector, your code and OpenTelemetry read them."
+];
+
+const inspectorSnippet = "agent = BDIAgent(\"trader@localhost\", \"secret\", \"trader.asl\")\nawait agent.start()\nagent.web.start(hostname=\"localhost\", port=10000)\n# http://localhost:10000/spade/ext/bdi/  — mental state, trace, plans and program";
+
+const eventsSnippet = "for event in agent.events.list(kinds=[\"bdi.plan.selected\", \"bdi.intention.failed\"]):\n    print(event.kind, event.data)\n\nwith agent.events.subscribe([\"bdi.goal.failed\"]) as failures:\n    async for event in failures:\n        print(\"no plan for\", event.data[\"error\"])";
+
+const exampleCode = "import asyncio\nimport tempfile\nfrom pathlib import Path\n\nimport spade\nfrom spade_bdi.bdi import AslProgramError, BDIAgent\n\nPROGRAM = \"\"\"\ncount(0).\n!count.\n\n+!count : count(N) & N < 3 <-\n    .print(\"count\", N);\n    -count(N);\n    +count(N + 1);\n    !count.\n\n+!count : count(N) & N >= 3 <-\n    .print(\"done at\", N).\n\"\"\"\n\nasl = Path(tempfile.mkdtemp()) / \"counter.asl\"\n\n\nasync def main():\n    asl.write_text(PROGRAM)\n    agent = BDIAgent(\"counter@localhost\", \"secret\", str(asl))\n    await agent.start()\n    agent.pause_bdi()                       # before it reasons: we drive it\n\n    for _ in range(8):\n        await agent.step_bdi()              # one reasoning cycle\n    print(\"after 8 steps:\", [b for b in agent.bdi.get_beliefs() if b.startswith(\"count\")])\n\n    asl.write_text(PROGRAM.replace(\"N >= 3 <-\", \"N >= 3 <<-\"))    # a typo\n    try:\n        agent.reload_asl()\n    except AslProgramError as error:\n        print(\"not loaded:\", [(p[\"line\"], p[\"level\"]) for p in error.problems if p[\"level\"] == \"error\"])\n\n    asl.write_text(PROGRAM.replace(\"N < 3\", \"N < 5\"))             # fixed, and up to 5\n    agent.reload_asl(keep_beliefs=False)    # from the beliefs of the program again\n    agent.resume_bdi()\n    await asyncio.sleep(1)\n\n    kinds = [event.kind for event in agent.events.list(kinds=[\"bdi\"])]\n    print(\"events:\", sorted(set(kinds)))\n    await agent.stop()\n\n\nif __name__ == \"__main__\":\n    spade.run(main(), embedded_xmpp_server=True)\n";
+
+const exampleTrace: TraceStep[] = [
+    {
+        "kind": "cmd",
+        "text": "uv run debug_counter.py"
+    },
+    {
+        "kind": "sys",
+        "text": "counter starts · pause_bdi()"
+    },
+    {
+        "kind": "info",
+        "text": "8 × step_bdi()"
+    },
+    {
+        "kind": "print",
+        "text": "counter@localhost count 0"
+    },
+    {
+        "kind": "print",
+        "text": "after 8 steps: ['count(1)']"
+    },
+    {
+        "kind": "info",
+        "text": "counter.asl:11:30: error: expected term, got '<-'"
+    },
+    {
+        "kind": "print",
+        "text": "not loaded: [(11, 'error')]"
+    },
+    {
+        "kind": "sys",
+        "text": "reload_asl(keep_beliefs=False) · resume_bdi()"
+    },
+    {
+        "kind": "print",
+        "text": "counter@localhost count 0"
+    },
+    {
+        "kind": "print",
+        "text": "counter@localhost count 1"
+    },
+    {
+        "kind": "print",
+        "text": "counter@localhost count 2"
+    },
+    {
+        "kind": "print",
+        "text": "counter@localhost count 3"
+    },
+    {
+        "kind": "print",
+        "text": "counter@localhost count 4"
+    },
+    {
+        "kind": "print",
+        "text": "counter@localhost done at 5"
+    },
+    {
+        "kind": "print",
+        "text": "events: ['bdi.action', 'bdi.asl.loaded', 'bdi.belief.added', 'bdi.belief.removed', 'bdi.goal', 'bdi.intention.finished', 'bdi.plan.selected', 'bdi.state', 'bdi.step']"
+    }
+];
+
+const challenges: Challenge[] = [
+    {
+        "type": "choice",
+        "id": "step",
+        "prompt": "You call <code>await agent.step_bdi()</code> on an agent whose reasoning is running. What happens?",
+        "options": [
+            "It runs one extra cycle.",
+            "It raises <code>RuntimeError</code>: pause the reasoning first.",
+            "It pauses the agent after the current cycle.",
+            "Nothing: it returns False."
+        ],
+        "answer": 1,
+        "explain": "Stepping only makes sense when nobody else is running cycles: call <code>pause_bdi()</code> first. <code>step_bdi()</code> returns whether an intention ran a step in that cycle.",
+        "hint": "Two drivers of the same reasoning would be a mess."
+    },
+    {
+        "type": "choice",
+        "id": "reload",
+        "prompt": "You fix a plan in <code>trader.asl</code>, but the new file also has a syntax error on line 20. What does <code>agent.reload_asl()</code> do?",
+        "options": [
+            "Loads the plans before line 20 and skips the rest.",
+            "Stops the agent.",
+            "Raises <code>AslProgramError</code> (its <code>problems</code> say line 20), and the agent goes on with its previous program.",
+            "Loads the file and fails when it reaches line 20."
+        ],
+        "answer": 2,
+        "explain": "A program is loaded whole or not at all. The error says where the problems are (<code>line</code>, <code>column</code>, <code>level</code>, <code>message</code>); the inspector marks those lines in the Program tab.",
+        "hint": "A half-loaded program would be worse than the old one."
+    },
+    {
+        "type": "choice",
+        "id": "nothing",
+        "prompt": "Your BDI agent receives <code>achieve buy</code> and does nothing. Which event tells you that it has no applicable plan for that goal?",
+        "options": [
+            "<code>message.unmatched</code>",
+            "<code>bdi.goal.failed</code>",
+            "<code>bdi.step</code>",
+            "<code>behaviour.ended</code>"
+        ],
+        "answer": 1,
+        "explain": "<code>bdi.goal.failed</code> carries the error of a goal with no applicable plan (maybe the context of every plan for it was false). <code>bdi.intention.failed</code> is the other one: an intention that failed on a line.",
+        "hint": "The message did arrive: the problem is in the reasoning."
+    }
+];
+---
+
+<LearnLayout
+    slug={slug}
+    course="advanced"
+    description="Debug SPADE-BDI agents: the BDI inspector of the web interface, the bdi.* events of the reasoning, pausing, running one reasoning cycle at a time with step_bdi, and reloading the AgentSpeak program with reload_asl and AslProgramError."
+>
+    <StepPlayer captions={captions}>
+        <svg class="ln-scene" viewBox="0 0 640 250" role="img" aria-label="Animation: a BDI agent is paused, runs one reasoning cycle at a time, and has its program reloaded without stopping.">
+
+            <g class="ln-sc-agent" transform="translate(110 125)" style="--c:#ec4899"><circle r="30" /><text class="ln-sc-glyph" y="11">♠</text><text class="ln-sc-label" y="52">counter</text></g>
+            <g class="l40-cycle">
+                <circle class="l40-ring" cx="360" cy="125" r="70" />
+                <text class="ln-sc-note" x="360" y="50">read messages</text>
+                <text class="ln-sc-note" x="460" y="130">beliefs · goals</text>
+                <text class="ln-sc-note" x="360" y="212">one step of an intention</text>
+            </g>
+            <g class="ln-sv ln-s1"><text class="ln-sc-note" x="360" y="130">⟳ ⟳ ⟳ …</text></g>
+            <g class="ln-sv ln-s2"><text class="ln-sc-label" x="360" y="120">⏸ paused</text><text class="ln-sc-note" x="360" y="142">step_bdi() → one cycle</text></g>
+            <g class="ln-sv ln-s3"><rect class="ln-sc-box" x="470" y="160" width="160" height="60" rx="8" /><text class="ln-sc-note" x="550" y="185">counter.asl · line 11</text><text class="l40-bad" x="550" y="207">✕ error: old program kept</text><text class="ln-sc-label" x="360" y="130">reload_asl()</text></g>
+            <g class="ln-sv ln-s4"><text class="ln-sc-note" x="360" y="112">bdi.goal · bdi.plan.selected</text><text class="ln-sc-note" x="360" y="132">bdi.action · bdi.belief.added</text><text class="ln-sc-note" x="360" y="152">bdi.intention.finished</text></g>
+        </svg>
+    </StepPlayer>
+
+    <div class="ln-prose">
+        <p>
+            In the first course a BDI agent ran its program and printed what it did. When it does
+            <em>not</em> do what you expected, you need to see what it believes, which plan it chose and why. SPADE-BDI
+            0.4 gives you three tools for that.
+        </p>
+
+        <h2>The BDI inspector</h2>
+        <pre class="ln-code">{inspectorSnippet}</pre>
+        <p>
+            Its page shows the <strong>mental state</strong> (beliefs with their source, intentions with the plan
+            and the line they run), a <strong>trace</strong> of every intention with its subgoals and actions, the
+            <strong>plans</strong> with how often each was chosen, and the <strong>program</strong> with the lines
+            running now. From it you can add and remove beliefs, post goals, pause, step and reload.
+        </p>
+
+        <h2>Step by step and reloading</h2>
+        <p>
+            From code, the same buttons are <code>pause_bdi()</code>, <code>resume_bdi()</code>,
+            <code>await step_bdi()</code> and <code>reload_asl(keep_beliefs=True)</code>. Reloading drops the running
+            intentions and adopts the initial goals of the program again; a program with errors raises
+            <code>AslProgramError</code>, with the line and message of each problem, and the agent goes on with the
+            program it had.
+        </p>
+    </div>
+
+    <LiveCodeRunner
+        filename="debug_counter.py"
+        code={exampleCode}
+        runCommand="uv run debug_counter.py"
+        agents={[
+    {
+        "id": "you",
+        "label": "your program",
+        "icon": "terminal",
+        "color": "#2f6bff"
+    },
+    {
+        "id": "counter",
+        "label": "counter@localhost",
+        "icon": "lightbulb",
+        "color": "#ec4899"
+    }
+]}
+        trace={exampleTrace}
+    />
+
+    <div class="ln-prose">
+        <p>
+            Eight cycles were enough to print once and change one belief: each cycle does very little, which is
+            why stepping is so useful to understand a program. The program with a typo was refused, with its line,
+            and the agent stayed as it was. The corrected one replaced it without stopping the agent.
+        </p>
+
+        <h2>The reasoning as events</h2>
+        <pre class="ln-code">{eventsSnippet}</pre>
+        <p>
+            <code>bdi.goal.failed</code> (no plan applies to a goal) and <code>bdi.intention.failed</code> (an
+            intention failed on a line) are the first two to look at when an agent "does nothing". To run an agent
+            without tracing its reasoning, create it with <code>trace=False</code>.
+        </p>
+
+        <div class="ln-callout">
+            <i class="bi bi-lightbulb"></i>
+            <p>
+                <strong>Key idea</strong>
+                Pause, step, look, fix, reload: the loop of debugging a BDI agent, without stopping it.
+            </p>
+        </div>
+
+        <div class="ln-callout" style="--c: #f59e0b">
+            <i class="bi bi-exclamation-triangle"></i>
+            <p>
+                <strong>Watch out</strong>
+                A goal with no applicable plan does not raise anything in your Python code: the intention is dropped and the agent goes on. Watch <code>bdi.goal.failed</code>, or the inspector.
+            </p>
+        </div>
+    </div>
+
+    <Challenges slug={slug} items={challenges} />
+</LearnLayout>
+
+<style is:global>
+    .l40-ring {
+        fill: none;
+        stroke: #ec4899;
+        stroke-width: 2.5;
+        stroke-dasharray: 10 6;
+    }
+
+    .ln-scene text.l40-bad {
+        fill: var(--ln-bad);
+        font-size: 12px;
+        text-anchor: middle;
+    }
+</style>

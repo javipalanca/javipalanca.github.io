@@ -1,0 +1,215 @@
+---
+import LearnLayout from '../../../layouts/LearnLayout.astro';
+import StepPlayer from '../../../components/learn/StepPlayer.astro';
+import Challenges from '../../../components/learn/Challenges.astro';
+import type { Challenge } from '../../../components/learn/Challenges.astro';
+import LiveCodeRunner from '../../../components/LiveCodeRunner.astro';
+import type { TraceStep } from '../../../components/LiveCodeRunner.astro';
+
+const slug = 'bdi-communication';
+
+const captions: string[] = [
+    "BDI agents talk with <code>.send(Receiver, Illocution, Content)</code>. The <strong>illocution</strong> says what the receiver does with the content.",
+    "<strong>tellHow.</strong> The master sends the apprentice a plan, <code>+!repair(Thing) &lt;- …</code>. The apprentice adds it to its plan library.",
+    "<strong>achieve.</strong> Then it asks the apprentice to repair the chair: a new goal for it, which it can now achieve.",
+    "<strong>tell.</strong> The apprentice tells the master <code>repaired(chair)</code>. The master believes it, with the apprentice as its <code>source</code>."
+];
+
+const illocutionsSnippet = ".send(\"bob@localhost\", tell, weather(raining))        // add a belief (source: the sender)\n.send(\"bob@localhost\", untell, weather(raining))      // remove it\n.send(\"bob@localhost\", achieve, fix(leak))            // a goal for Bob\n.send(\"bob@localhost\", unachieve, fix(leak))          // drop it\n.send(\"bob@localhost\", tellHow, \"+!greet <- .print(hi).\")   // a plan for Bob\n.send(\"bob@localhost\", untellHow, \"@plan_name\")       // remove a plan, by its label\n.send(\"bob@localhost\", askHow, greet)                 // Bob sends back his plans for greet\n.send([\"ana@localhost\", \"bob@localhost\"], tell, ready) // several receivers";
+
+const sourceSnippet = "+repaired(Thing)[source(Who)] <-\n    .print(Who, \"repaired\", Thing).";
+
+const exampleCode = "import asyncio\nimport tempfile\nfrom pathlib import Path\n\nimport spade\nfrom spade_bdi.bdi import BDIAgent\n\nMASTER = \"\"\"\n!teach.\n\n+!teach <-\n    .send(\"apprentice@localhost\", tellHow, \"+!repair(Thing) <- .print(\\\\\"repairing\\\\\", Thing); !report(Thing).\");\n    .send(\"apprentice@localhost\", achieve, repair(chair)).\n\n+repaired(Thing)[source(Who)] <-\n    .print(Who, \"repaired\", Thing).\n\"\"\"\n\nAPPRENTICE = \"\"\"\n// it does not know how to repair anything yet, only how to report\n+!report(Thing) <- .send(\"master@localhost\", tell, repaired(Thing)).\n\"\"\"\n\n\nasync def main():\n    folder = Path(tempfile.mkdtemp())\n    (folder / \"master.asl\").write_text(MASTER)\n    (folder / \"apprentice.asl\").write_text(APPRENTICE)\n    master = BDIAgent(\"master@localhost\", \"secret\", str(folder / \"master.asl\"))\n    apprentice = BDIAgent(\"apprentice@localhost\", \"secret\", str(folder / \"apprentice.asl\"))\n    await spade.start_agents([master, apprentice], barrier=True)    # nobody talks to an absent agent\n    await asyncio.sleep(1)\n\n    learnt = apprentice.events.list(kinds=[\"bdi.plans\"])\n    print(\"apprentice learnt plans from:\", [event.data[\"source\"] for event in learnt])\n    await master.stop()\n    await apprentice.stop()\n\n\nif __name__ == \"__main__\":\n    spade.run(main(), embedded_xmpp_server=True)\n";
+
+const exampleTrace: TraceStep[] = [
+    {
+        "kind": "cmd",
+        "text": "uv run workshop.py"
+    },
+    {
+        "kind": "sys",
+        "text": "master and apprentice begin together"
+    },
+    {
+        "kind": "msg",
+        "dir": "out",
+        "text": "tellHow +!repair(Thing) <- …"
+    },
+    {
+        "kind": "msg",
+        "dir": "out",
+        "text": "achieve repair(chair)"
+    },
+    {
+        "kind": "print",
+        "text": "apprentice@localhost repairing chair"
+    },
+    {
+        "kind": "msg",
+        "dir": "in",
+        "text": "tell repaired(chair)"
+    },
+    {
+        "kind": "print",
+        "text": "master@localhost apprentice@localhost repaired chair"
+    },
+    {
+        "kind": "print",
+        "text": "apprentice learnt plans from: ['master@localhost']"
+    }
+];
+
+const challenges: Challenge[] = [
+    {
+        "type": "code",
+        "id": "achieve",
+        "prompt": "The boss wants the worker to clean the kitchen, but the worker does nothing: it only <em>believes</em> <code>clean(kitchen)</code>. <strong>Send it as a goal.</strong>",
+        "filename": "cleaning.py",
+        "command": "uv run cleaning.py",
+        "starter": "import asyncio\nfrom pathlib import Path\n\nimport spade\nfrom spade_bdi.bdi import BDIAgent\n\nPath(\"boss.asl\").write_text(\"\"\"\n!organise.\n\n+!organise <-\n    .send(\"worker@localhost\", tell, clean(kitchen)).\n\"\"\")\n\nPath(\"worker.asl\").write_text(\"\"\"\n+!clean(Room) <-\n    .print(\"cleaning\", Room).\n\"\"\")\n\n\nasync def main():\n    boss = BDIAgent(\"boss@localhost\", \"secret\", \"boss.asl\")\n    worker = BDIAgent(\"worker@localhost\", \"secret\", \"worker.asl\")\n    await spade.start_agents([boss, worker], barrier=True)\n    await asyncio.sleep(1)\n    await boss.stop()\n    await worker.stop()\n\n\nif __name__ == \"__main__\":\n    spade.run(main(), embedded_xmpp_server=True)\n",
+        "solution": "import asyncio\nfrom pathlib import Path\n\nimport spade\nfrom spade_bdi.bdi import BDIAgent\n\nPath(\"boss.asl\").write_text(\"\"\"\n!organise.\n\n+!organise <-\n    .send(\"worker@localhost\", achieve, clean(kitchen)).\n\"\"\")\n\nPath(\"worker.asl\").write_text(\"\"\"\n+!clean(Room) <-\n    .print(\"cleaning\", Room).\n\"\"\")\n\n\nasync def main():\n    boss = BDIAgent(\"boss@localhost\", \"secret\", \"boss.asl\")\n    worker = BDIAgent(\"worker@localhost\", \"secret\", \"worker.asl\")\n    await spade.start_agents([boss, worker], barrier=True)\n    await asyncio.sleep(1)\n    await boss.stop()\n    await worker.stop()\n\n\nif __name__ == \"__main__\":\n    spade.run(main(), embedded_xmpp_server=True)\n",
+        "expected": [
+            "worker@localhost cleaning kitchen"
+        ],
+        "checks": [
+            {
+                "pattern": "achieve\\s*,\\s*clean\\(kitchen\\)",
+                "message": "use the illocution achieve."
+            }
+        ],
+        "hint": "tell adds a belief; achieve posts a goal, +!clean(Room) in the worker."
+    },
+    {
+        "type": "code",
+        "id": "report",
+        "prompt": "The boss has a plan for <code>+done(Room)</code>, but nobody tells it. <strong>Make the worker tell the boss <code>done(Room)</code></strong> after cleaning.",
+        "filename": "cleaning.py",
+        "command": "uv run cleaning.py",
+        "starter": "import asyncio\nfrom pathlib import Path\n\nimport spade\nfrom spade_bdi.bdi import BDIAgent\n\nPath(\"boss.asl\").write_text(\"\"\"\n!organise.\n\n+!organise <-\n    .send(\"worker@localhost\", achieve, clean(kitchen)).\n\n+done(Room) <-\n    .print(\"done\", Room).\n\"\"\")\n\nPath(\"worker.asl\").write_text(\"\"\"\n+!clean(Room) <-\n    .print(\"cleaning\", Room).\n    // and let the boss know\n\"\"\")\n\n\nasync def main():\n    boss = BDIAgent(\"boss@localhost\", \"secret\", \"boss.asl\")\n    worker = BDIAgent(\"worker@localhost\", \"secret\", \"worker.asl\")\n    await spade.start_agents([boss, worker], barrier=True)\n    await asyncio.sleep(1)\n    await boss.stop()\n    await worker.stop()\n\n\nif __name__ == \"__main__\":\n    spade.run(main(), embedded_xmpp_server=True)\n",
+        "solution": "import asyncio\nfrom pathlib import Path\n\nimport spade\nfrom spade_bdi.bdi import BDIAgent\n\nPath(\"boss.asl\").write_text(\"\"\"\n!organise.\n\n+!organise <-\n    .send(\"worker@localhost\", achieve, clean(kitchen)).\n\n+done(Room) <-\n    .print(\"done\", Room).\n\"\"\")\n\nPath(\"worker.asl\").write_text(\"\"\"\n+!clean(Room) <-\n    .print(\"cleaning\", Room);\n    .send(\"boss@localhost\", tell, done(Room)).\n\"\"\")\n\n\nasync def main():\n    boss = BDIAgent(\"boss@localhost\", \"secret\", \"boss.asl\")\n    worker = BDIAgent(\"worker@localhost\", \"secret\", \"worker.asl\")\n    await spade.start_agents([boss, worker], barrier=True)\n    await asyncio.sleep(1)\n    await boss.stop()\n    await worker.stop()\n\n\nif __name__ == \"__main__\":\n    spade.run(main(), embedded_xmpp_server=True)\n",
+        "expected": [
+            "worker@localhost cleaning kitchen",
+            "boss@localhost done kitchen"
+        ],
+        "checks": [
+            {
+                "pattern": "tell\\s*,\\s*done\\(",
+                "message": "send done(Room) to the boss with tell."
+            }
+        ],
+        "hint": "Add .send(\"boss@localhost\", tell, done(Room)) to the worker's plan."
+    },
+    {
+        "type": "choice",
+        "id": "askhow",
+        "prompt": "Ana sends <code>.send(\"bob@localhost\", askHow, greet)</code>. Bob has two plans for <code>+!greet</code> and one for <code>+!greet(Name)</code>. What does Ana get?",
+        "options": [
+            "Nothing: askHow only works with a full event like \"+!greet\".",
+            "The first plan for <code>+!greet</code>.",
+            "The three plans, each one in its own <code>tellHow</code> message, added to her plan library.",
+            "A belief <code>plans(greet, 3)</code>."
+        ],
+        "answer": 2,
+        "explain": "A bare functor asks for the plans with that name, of any arity and trigger. <code>greet(X)</code> would only ask for one argument, and <code>\"+!greet(X)\"</code> for that trigger too. Bob answers each plan with <code>tellHow</code>.",
+        "hint": "askHow is answered with the illocution that sends plans."
+    }
+];
+---
+
+<LearnLayout
+    slug={slug}
+    course="advanced"
+    description="BDI agents that talk in SPADE-BDI: the .send action with tell, untell, achieve, unachieve, tellHow, untellHow and askHow, the source of what an agent was told, sharing plans, and starting BDI agents together."
+>
+    <StepPlayer captions={captions}>
+        <svg class="ln-scene" viewBox="0 0 640 250" role="img" aria-label="Animation: a master agent teaches an apprentice a plan with tellHow, asks it to achieve a goal, and is told when it is done.">
+
+            <g class="ln-sc-agent" transform="translate(110 125)" style="--c:#ec4899"><circle r="30" /><text class="ln-sc-glyph" y="11">♠</text><text class="ln-sc-label" y="52">master</text></g>
+            <g class="ln-sc-agent" transform="translate(530 125)" style="--c:#8b5cf6"><circle r="30" /><text class="ln-sc-glyph" y="11">♠</text><text class="ln-sc-label" y="52">apprentice</text></g>
+            <g class="ln-sv ln-s1"><text class="l42-code" x="320" y="70">.send(Receiver, Illocution, Content)</text>
+                <text class="ln-sc-note" x="320" y="110">tell · untell · achieve · unachieve</text><text class="ln-sc-note" x="320" y="130">tellHow · untellHow · askHow</text></g>
+            <g class="ln-sv ln-s2 ln-s3 ln-s4"><line class="ln-sc-link" x1="145" y1="80" x2="495" y2="80" /><text class="ln-sc-note" x="320" y="70">tellHow "+!repair(Thing) &lt;- …"</text></g>
+            <g class="ln-sv ln-s3 ln-s4"><line class="ln-sc-link" x1="145" y1="115" x2="495" y2="115" /><text class="ln-sc-note" x="320" y="105">achieve repair(chair)</text></g>
+            <g class="ln-sv ln-s4"><line class="ln-sc-link" x1="495" y1="160" x2="145" y2="160" /><text class="ln-sc-note" x="320" y="150">tell repaired(chair)</text>
+                <text class="l42-code" x="320" y="215">repaired(chair)[source(apprentice@localhost)]</text></g>
+        </svg>
+    </StepPlayer>
+
+    <div class="ln-prose">
+        <p>
+            The first course had BDI agents reasoning on their own. Put several of them together and they need to
+            share what they believe, ask each other for things, and even teach each other how to do them. All of it
+            goes through one action, <code>.send</code>:
+        </p>
+        <pre class="ln-code">{illocutionsSnippet}</pre>
+        <p>
+            Each one maps to the agent's mental state: <code>tell</code> and <code>untell</code> change beliefs,
+            <code>achieve</code> and <code>unachieve</code> goals, <code>tellHow</code>, <code>untellHow</code> and
+            <code>askHow</code> plans. What an agent is told keeps who told it, as the annotation
+            <code>source</code>:
+        </p>
+        <pre class="ln-code">{sourceSnippet}</pre>
+    </div>
+
+    <LiveCodeRunner
+        filename="workshop.py"
+        code={exampleCode}
+        runCommand="uv run workshop.py"
+        agents={[
+    {
+        "id": "master",
+        "label": "master@localhost",
+        "icon": "mortarboard",
+        "color": "#ec4899"
+    },
+    {
+        "id": "apprentice",
+        "label": "apprentice@localhost",
+        "icon": "person",
+        "color": "#8b5cf6"
+    }
+]}
+        trace={exampleTrace}
+    />
+
+    <div class="ln-prose">
+        <p>
+            The apprentice starts knowing only how to report. The master teaches it how to repair, asks it to
+            repair the chair, and believes the result because the apprentice told it so: the source says who. The
+            plan received is a <code>bdi.plans</code> event, so the inspector of the apprentice shows where its new
+            plan came from.
+        </p>
+        <p>
+            The two agents start together: if the master's <code>!teach</code> ran before the apprentice was
+            connected, its messages would be lost. With BDI agents this happens easily, because they begin
+            reasoning as soon as they start.
+        </p>
+
+        <div class="ln-callout">
+            <i class="bi bi-lightbulb"></i>
+            <p>
+                <strong>Key idea</strong>
+                <code>tell</code> shares beliefs, <code>achieve</code> delegates goals, <code>tellHow</code> shares know-how. The source of each belief remembers who said it.
+            </p>
+        </div>
+
+        <div class="ln-callout" style="--c: #f59e0b">
+            <i class="bi bi-exclamation-triangle"></i>
+            <p>
+                <strong>Watch out</strong>
+                SPADE-BDI does not check who sends: any agent can tell your agent beliefs, give it goals or teach it plans. A received plan changes what the agent does. Only exchange plans with agents you trust.
+            </p>
+        </div>
+    </div>
+
+    <Challenges slug={slug} items={challenges} />
+</LearnLayout>
+
+<style is:global>
+    .ln-scene text.l42-code {
+        font-family: var(--bs-font-monospace, monospace);
+        font-size: 12px;
+        text-anchor: middle;
+        fill: var(--ln-text);
+    }
+</style>

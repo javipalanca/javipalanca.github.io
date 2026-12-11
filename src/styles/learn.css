@@ -233,6 +233,26 @@ a.ln-side-item:hover {
   color: var(--ln-muted);
 }
 
+.ln-side-other {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 1.1rem;
+  border: 1px solid var(--ln-border);
+  background: var(--ln-card);
+  color: var(--ln-text);
+  border-radius: 12px;
+  padding: 0.55rem 0.8rem;
+  font-size: 0.82rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.ln-side-other:hover {
+  border-color: #2f6bff;
+  color: #2f6bff;
+}
+
 .ln-main {
   background: var(--ln-bg);
   padding: 2.75rem 1.5rem 4.5rem;

@@ -92,6 +92,52 @@ class FIPAMessageBuilder:
             msg.set_metadata(key, value)
         return msg
 
+    @classmethod
+    def create_inform_message(cls, sender, receiver, content, ontology="general"):
+        """An inform with content (as JSON), the given ontology and the protocol fipa-subscribe."""
+        return (
+            cls(sender, receiver)
+            .set_performative("inform")
+            .set_body(content)
+            .set_ontology(ontology)
+            .set_protocol("fipa-subscribe")
+            .build()
+        )
+
+    @classmethod
+    def create_request_message(cls, sender, receiver, action, parameters=None):
+        """A request to perform an action, in the fipa-request protocol, to answer in 10 minutes."""
+        content = {
+            "action": action,
+            "parameters": parameters or {},
+            "timestamp": datetime.now().isoformat(),
+        }
+        return (
+            cls(sender, receiver)
+            .set_performative("request")
+            .set_body(content)
+            .set_ontology("action-request")
+            .set_protocol("fipa-request")
+            .set_reply_by(10)
+            .build()
+        )
+
+    @classmethod
+    def create_response_message(cls, original_msg, content, performative="confirm"):
+        """The answer to a message: from its receiver to its sender, in the same conversation,
+        with its reply-with as in-reply-to."""
+        meta = original_msg.metadata
+        return (
+            cls(sender=str(original_msg.to), receiver=str(original_msg.sender))
+            .set_performative(performative)
+            .set_body(content)
+            .set_ontology(meta.get("ontology", "response"))
+            .set_conversation_id(meta.get("conversation-id", "unknown"))
+            .set_in_reply_to(meta.get("reply-with", ""))
+            .set_protocol(meta.get("protocol", "fipa-request"))
+            .build()
+        )
+
 
 class FIPAMessageParser:
     """Reads the FIPA-ACL fields of a received message."""
@@ -133,3 +179,22 @@ class FIPAMessageParser:
             except ValueError:
                 return body
         return body
+
+    def validate_fipa_message(self):
+        """(is_valid, error): a valid performative, a conversation-id, and JSON if the language is json."""
+        meta = self.message.metadata
+        if "performative" not in meta:
+            return False, "Missing 'performative' field"
+        if meta["performative"] not in PERFORMATIVES:
+            return False, f"Performative '{meta['performative']}' is not valid"
+        if "conversation-id" not in meta:
+            return False, "Missing 'conversation-id' field"
+        if self.get_language() == "json":
+            try:
+                json.loads(self.message.body)
+            except (TypeError, ValueError):
+                return False, "Message body is not valid JSON"
+        return True, ""
+
+    def is_valid_fipa_message(self):
+        return self.validate_fipa_message()[0]

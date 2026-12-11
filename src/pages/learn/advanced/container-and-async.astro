@@ -1,0 +1,247 @@
+---
+import LearnLayout from '../../../layouts/LearnLayout.astro';
+import StepPlayer from '../../../components/learn/StepPlayer.astro';
+import Challenges from '../../../components/learn/Challenges.astro';
+import type { Challenge } from '../../../components/learn/Challenges.astro';
+import LiveCodeRunner from '../../../components/LiveCodeRunner.astro';
+import type { TraceStep } from '../../../components/LiveCodeRunner.astro';
+
+const slug = 'container-and-async';
+
+const captions: string[] = [
+    "<code>spade.run(main())</code> creates an event loop and the <strong>container</strong>: every agent you create in the program joins it.",
+    "<strong>Local delivery.</strong> A message between two agents of the same process does not go through the server: the container hands a copy to the receiver.",
+    "<strong>Other processes.</strong> If the receiver is not in the container, the message goes through XMPP, as always. Your code does not change.",
+    "<strong>One event loop.</strong> All the agents share it. A blocking call in one behaviour stops every agent: move it to a thread with <code>asyncio.to_thread</code>."
+];
+
+const runSnippet = "spade.run(\n    main(),\n    embedded_xmpp_server=True,                     # an XMPP server inside the program\n    xmpp_server_options={\"client_port\": 6222},     # its options\n    startup_options=StartupOptions(max_concurrent_starts=50),\n    web=9000,                                      # the view of the whole process\n)";
+
+const withSnippet = "async with Translator(\"translator@localhost\", \"secret\") as translator:\n    ...                     # started here\n# stopped here, even if an exception was raised";
+
+const containerSnippet = "from spade.container import Container\n\ncontainer = Container()                       # always the same one\ncontainer.agents                              # the agents running in this process\ncontainer.get_agent(\"bob@localhost\")          # the object (KeyError if it is not here)\ncontainer.has_agent(\"bob@localhost\")";
+
+const exampleCode = "import asyncio\nimport time\n\nimport spade\nfrom spade.agent import Agent\nfrom spade.behaviour import OneShotBehaviour\nfrom spade.container import Container\nfrom spade.message import Message\n\n\ndef slow_lookup(word):\n    \"\"\"A blocking library call: a database, a file, a heavy computation...\"\"\"\n    time.sleep(0.5)\n    return word.upper()\n\n\nclass Translator(Agent):\n    class Translate(OneShotBehaviour):\n        async def run(self):\n            msg = await self.receive(timeout=5)\n            # off the event loop: the other agents keep running meanwhile\n            answer = await asyncio.to_thread(slow_lookup, msg.body)\n            await self.send(Message(to=str(msg.sender), body=answer))\n\n    async def setup(self):\n        self.add_behaviour(self.Translate())\n\n\nclass Client(Agent):\n    class Ask(OneShotBehaviour):\n        async def run(self):\n            await self.send(Message(to=\"translator@localhost\", body=\"hola\"))\n            reply = await self.receive(timeout=5)\n            print(\"client got:\", reply.body)\n\n    async def setup(self):\n        self.add_behaviour(self.Ask())\n\n\nasync def main():\n    container = Container()                  # always the same one: the agents of this process\n\n    async with Translator(\"translator@localhost\", \"secret\") as translator:\n        async with Client(\"client@localhost\", \"secret\") as client:\n            print(\"running:\", sorted(agent.name for agent in container.agents))\n            print(\"same object:\", container.get_agent(\"translator@localhost\") is translator)\n            await asyncio.sleep(1.5)                # the conversation happens meanwhile\n    # leaving each block stops its agent\n    print(\"running:\", container.agents)\n\n\nif __name__ == \"__main__\":\n    spade.run(main(), embedded_xmpp_server=True)\n";
+
+const exampleTrace: TraceStep[] = [
+    {
+        "kind": "cmd",
+        "text": "uv run translate.py"
+    },
+    {
+        "kind": "sys",
+        "text": "translator and client join the container"
+    },
+    {
+        "kind": "print",
+        "text": "running: ['client', 'translator']"
+    },
+    {
+        "kind": "print",
+        "text": "same object: True"
+    },
+    {
+        "kind": "msg",
+        "dir": "out",
+        "text": "hola → translator (delivered by the container)"
+    },
+    {
+        "kind": "info",
+        "text": "slow_lookup('hola') runs in a thread · 0.5 s"
+    },
+    {
+        "kind": "msg",
+        "dir": "in",
+        "text": "HOLA ← translator"
+    },
+    {
+        "kind": "print",
+        "text": "client got: HOLA"
+    },
+    {
+        "kind": "sys",
+        "text": "the async with blocks end: both agents stop"
+    },
+    {
+        "kind": "print",
+        "text": "running: []"
+    }
+];
+
+const challenges: Challenge[] = [
+    {
+        "type": "code",
+        "id": "find",
+        "prompt": "<code>start_team()</code> creates and starts the agents, so <code>main()</code> only knows their JIDs. Get <strong>the agent object of bob@localhost</strong> to print how much it counted.",
+        "filename": "team.py",
+        "command": "uv run team.py",
+        "starter": "import asyncio\n\nimport spade\nfrom spade.agent import Agent\nfrom spade.behaviour import OneShotBehaviour\nfrom spade.container import Container\n\n\nclass Counter(Agent):\n    class Count(OneShotBehaviour):\n        async def run(self):\n            for _ in range(3):\n                self.agent.count += 1\n                await asyncio.sleep(0.1)\n\n    async def setup(self):\n        self.count = 0\n        self.add_behaviour(self.Count())\n\n\nasync def start_team():\n    # the agents are created here: main() only knows their JIDs\n    for name in [\"ana\", \"bob\"]:\n        await Counter(f\"{name}@localhost\", \"secret\").start()\n\n\nasync def main():\n    await start_team()\n    await asyncio.sleep(0.5)\n    bob = None   # the agent bob@localhost: where is it?\n    print(\"bob counted\", bob.count)\n    for agent in Container().agents:\n        await agent.stop()\n\n\nif __name__ == \"__main__\":\n    spade.run(main(), embedded_xmpp_server=True)\n",
+        "solution": "import asyncio\n\nimport spade\nfrom spade.agent import Agent\nfrom spade.behaviour import OneShotBehaviour\nfrom spade.container import Container\n\n\nclass Counter(Agent):\n    class Count(OneShotBehaviour):\n        async def run(self):\n            for _ in range(3):\n                self.agent.count += 1\n                await asyncio.sleep(0.1)\n\n    async def setup(self):\n        self.count = 0\n        self.add_behaviour(self.Count())\n\n\nasync def start_team():\n    # the agents are created here: main() only knows their JIDs\n    for name in [\"ana\", \"bob\"]:\n        await Counter(f\"{name}@localhost\", \"secret\").start()\n\n\nasync def main():\n    await start_team()\n    await asyncio.sleep(0.5)\n    bob = Container().get_agent(\"bob@localhost\")\n    print(\"bob counted\", bob.count)\n    for agent in Container().agents:\n        await agent.stop()\n\n\nif __name__ == \"__main__\":\n    spade.run(main(), embedded_xmpp_server=True)\n",
+        "expected": [
+            "bob counted 3"
+        ],
+        "checks": [
+            {
+                "pattern": "get_agent\\(",
+                "message": "ask the container for the agent."
+            }
+        ],
+        "hint": "Container().get_agent(\"bob@localhost\") returns the agent running in this process."
+    },
+    {
+        "type": "choice",
+        "id": "blocking",
+        "prompt": "A behaviour of one agent calls <code>requests.get(url)</code>, a synchronous HTTP call that takes 3 seconds. Ten other agents run in the same program. What happens during those 3 seconds?",
+        "options": [
+            "Only that behaviour waits; the rest go on.",
+            "Only that agent waits; the other agents go on.",
+            "Every agent of the process waits: the event loop is blocked.",
+            "SPADE moves the call to a thread by itself."
+        ],
+        "answer": 2,
+        "explain": "All the agents of a process share one event loop, and a synchronous call does not give it back until it returns. Use an async client (<code>aiohttp</code>, <code>httpx.AsyncClient</code>) or <code>await asyncio.to_thread(requests.get, url)</code>.",
+        "hint": "How many event loops does a SPADE program have?"
+    },
+    {
+        "type": "choice",
+        "id": "local",
+        "prompt": "Alice and Bob run in the same program; Carol runs in another one, on another machine. Alice sends one message to Bob and one to Carol. How do they travel?",
+        "options": [
+            "Both through the XMPP server.",
+            "The one to Bob directly through the container, as a copy; the one to Carol through the XMPP server.",
+            "Both directly: SPADE opens a socket between the programs.",
+            "The one to Bob is shared with Alice (the same object), the one to Carol is copied."
+        ],
+        "answer": 1,
+        "explain": "The container delivers to the agents it has, and hands each receiver its own copy (as XMPP would). Anything else goes through the server. The code of the agents is the same in both cases.",
+        "hint": "The container only knows the agents of its own process."
+    }
+];
+---
+
+<LearnLayout
+    slug={slug}
+    course="advanced"
+    description="The container of SPADE (the agents of a process) and its async API: spade.run and its options, async with, Container().agents and get_agent, local delivery of messages, blocking code with asyncio.to_thread, and starting thousands of agents."
+>
+    <StepPlayer captions={captions}>
+        <svg class="ln-scene" viewBox="0 0 640 250" role="img" aria-label="Animation: the agents of one process live in a container that delivers their messages directly, while messages to other processes go through the XMPP server.">
+
+            <rect class="l35-box" x="30" y="40" width="360" height="170" rx="14" />
+            <text class="ln-sc-note" x="210" y="30">process · Container()</text>
+            <g class="ln-sc-agent" transform="translate(110 125)"><circle r="26" /><text class="ln-sc-glyph" y="10">♠</text><text class="ln-sc-label" y="46">client</text></g>
+            <g class="ln-sc-agent" transform="translate(310 125)" style="--c:#10b981"><circle r="26" /><text class="ln-sc-glyph" y="10">♠</text><text class="ln-sc-label" y="46">translator</text></g>
+            <g class="ln-sv ln-s2 ln-s3 ln-s4">
+                <line class="ln-sc-link" x1="140" y1="118" x2="280" y2="118" />
+                <text class="ln-sc-note" x="210" y="100">a copy, directly</text>
+            </g>
+            <g class="ln-sv ln-s3">
+                <rect class="ln-sc-box" x="440" y="60" width="160" height="50" rx="10" />
+                <text class="ln-sc-label" x="520" y="90">XMPP server</text>
+                <g class="ln-sc-agent" transform="translate(520 175)" style="--c:#f59e0b"><circle r="22" /><text class="ln-sc-glyph" y="8">♠</text><text class="ln-sc-label" y="40">other process</text></g>
+                <line class="ln-sc-link" x1="140" y1="135" x2="440" y2="95" />
+                <line class="ln-sc-link" x1="520" y1="110" x2="520" y2="150" />
+            </g>
+            <g class="ln-sv ln-s4">
+                <text class="l35-bad" x="520" y="90">time.sleep(3)</text>
+                <text class="ln-sc-note" x="520" y="115">every agent waits</text>
+                <text class="ln-sc-note" x="520" y="160">await asyncio.to_thread(...)</text>
+                <text class="ln-sc-note" x="520" y="182">the others keep going</text>
+            </g>
+        </svg>
+    </StepPlayer>
+
+    <div class="ln-prose">
+        <p>
+            Until now <code>spade.run(main())</code> was the line at the bottom of every program. It does more than
+            it seems: it creates the event loop, starts an XMPP server if you ask for it, runs
+            <code>main()</code>, and when <code>main()</code> ends it stops every agent and re-raises any exception
+            of <code>main()</code>. Its options:
+        </p>
+        <pre class="ln-code">{runSnippet}</pre>
+
+        <h2>The container</h2>
+        <p>
+            Every agent of the process joins the <strong>container</strong>. It knows them all, and it is the
+            shortcut for their messages: when the receiver is in the same process, the message is not sent through
+            the server; the receiver gets a copy directly. When it is not, it goes through XMPP as usual.
+        </p>
+        <pre class="ln-code">{containerSnippet}</pre>
+
+        <h2>Agents as context managers</h2>
+        <pre class="ln-code">{withSnippet}</pre>
+    </div>
+
+    <LiveCodeRunner
+        filename="translate.py"
+        code={exampleCode}
+        runCommand="uv run translate.py"
+        agents={[
+    {
+        "id": "client",
+        "label": "client@localhost",
+        "icon": "person",
+        "color": "#2f6bff"
+    },
+    {
+        "id": "translator",
+        "label": "translator@localhost",
+        "icon": "translate",
+        "color": "#10b981"
+    }
+]}
+        trace={exampleTrace}
+    />
+
+    <div class="ln-prose">
+        <p>
+            <code>slow_lookup</code> stands for any blocking call: a database driver, a file, a library without
+            <code>async</code>. Called directly it would freeze the event loop, and with it every agent of the
+            process, for half a second. <code>await asyncio.to_thread(slow_lookup, ...)</code> runs it in a thread
+            and lets the loop keep going.
+        </p>
+
+        <h2>Thousands of agents</h2>
+        <p>
+            Starting many agents at once opens many connections. SPADE limits how many connect at the same time
+            (100 by default, <code>SPADE_STARTUP_CONCURRENCY</code> or
+            <code>StartupOptions(max_concurrent_starts=...)</code>) and raises the limit of open files of the
+            process when it can (<code>SPADE_FD_LIMIT_TARGET</code>). The limit is on connecting, not on how many
+            agents run.
+        </p>
+
+        <div class="ln-callout">
+            <i class="bi bi-lightbulb"></i>
+            <p>
+                <strong>Key idea</strong>
+                One process, one event loop, one container. Agents of the same process talk directly; everything else goes through XMPP, with the same code.
+            </p>
+        </div>
+
+        <div class="ln-callout" style="--c: #f59e0b">
+            <i class="bi bi-exclamation-triangle"></i>
+            <p>
+                <strong>Watch out</strong>
+                Never block in a behaviour or a controller: no <code>time.sleep</code>, no synchronous HTTP or database calls. Use <code>await asyncio.sleep</code>, an async library, or <code>asyncio.to_thread</code>.
+            </p>
+        </div>
+    </div>
+
+    <Challenges slug={slug} items={challenges} />
+</LearnLayout>
+
+<style is:global>
+    .l35-box {
+        fill: none;
+        stroke: var(--ln-border, #94a3b8);
+        stroke-width: 2;
+        stroke-dasharray: 8 6;
+    }
+
+    .ln-scene text.l35-bad {
+        fill: var(--ln-bad);
+        font-family: var(--bs-font-monospace, monospace);
+        font-size: 13px;
+        text-anchor: middle;
+    }
+</style>

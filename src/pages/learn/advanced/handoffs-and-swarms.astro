@@ -1,0 +1,255 @@
+---
+import LearnLayout from '../../../layouts/LearnLayout.astro';
+import StepPlayer from '../../../components/learn/StepPlayer.astro';
+import Challenges from '../../../components/learn/Challenges.astro';
+import type { Challenge } from '../../../components/learn/Challenges.astro';
+import LiveCodeRunner from '../../../components/LiveCodeRunner.astro';
+import type { TraceStep } from '../../../components/LiveCodeRunner.astro';
+
+const slug = 'handoffs-and-swarms';
+
+const captions: string[] = [
+    "A user writes to <strong>triage</strong>, which knows a bit of everything. The question is about a double charge.",
+    "<strong>Handoff.</strong> The model of triage calls <code>transfer_to_billing</code>: billing gets the conversation, its history and a note.",
+    "<strong>Billing answers the user directly</strong>, in the same conversation. The <code>ChatAgent</code> follows: its next messages go to billing.",
+    "<strong>The directory.</strong> Agents publish a card with what they do. Others find them with <code>find_agents(\"refund\")</code> or by skill."
+];
+
+const handoffSnippet = "triage = LLMAgent(\n    \"triage@localhost\", \"secret\", provider=provider,\n    system_prompt=\"Transfer the questions about invoices to the billing agent.\",\n    tools=[HandoffTool(\"billing@localhost\", description=\"invoices, payments and refunds\")],\n)";
+
+const raiseSnippet = "@tool\ndef escalate(reason: str) -> str:\n    \"\"\"Escalate the conversation to a human operator.\"\"\"\n    raise Handoff(\"operator@localhost\", note=reason)";
+
+const swarmSnippet = "triage  = LLMAgent(\"triage@localhost\",  ..., tools=[HandoffTool(\"billing@localhost\"), HandoffTool(\"support@localhost\")])\nbilling = LLMAgent(\"billing@localhost\", ..., tools=[HandoffTool(\"support@localhost\"), HandoffTool(\"triage@localhost\")])\nsupport = LLMAgent(\"support@localhost\", ..., tools=[HandoffTool(\"billing@localhost\"), HandoffTool(\"triage@localhost\")])";
+
+const discoverySnippet = "assistant = LLMAgent(\n    \"assistant@localhost\", \"secret\", provider=provider,\n    system_prompt=\"Find in the directory the agents that can answer, and ask them.\",\n    tools=discovery_tools(),          # find_agents(query, skill) and ask_agent(agent, message)\n)";
+
+const exampleCode = "import spade\nfrom spade_llm import ChatAgent, HandoffTool, LLMAgent, ScriptedProvider, tool_call\n\n\nasync def main():\n    triage = LLMAgent(\n        \"triage@localhost\", \"secret\",\n        provider=ScriptedProvider([tool_call(\"transfer_to_billing\", note=\"Charged twice\")]),\n        system_prompt=\"Transfer the questions about invoices to the billing agent.\",\n        tools=[HandoffTool(\"billing@localhost\", description=\"invoices, payments and refunds\")],\n    )\n    billing = LLMAgent(\n        \"billing@localhost\", \"secret\",\n        provider=ScriptedProvider([\"I have refunded one of the charges.\", \"In 3 days.\"]),\n        description=\"Invoices, payments and refunds\", skills=[\"billing\", \"refunds\"],\n        directory=True,    # publishes its card in the directory\n    )\n    user = ChatAgent(\"user@localhost\", \"secret\", target_agent_jid=\"triage@localhost\",\n                     display_callback=lambda answer, sender: None)\n    await spade.start_agents([triage, billing, user], barrier=True)\n\n    for text in (\"I was charged twice\", \"When will I get it?\"):\n        answer = await user.ask(text)\n        print(f\"{user.last_response.sender.user} > {answer}\")\n    print(\"the user talks now with\", user.target_agent_jid)\n    print(\"triage:\", triage.get_conversation_state(user.last_response.thread)[\"state\"])\n\n    for card in await triage.find_agents(skill=\"refunds\"):\n        print(\"found:\", card.jid, \"·\", card.description)\n\n    for agent in (user, billing, triage):\n        await agent.stop()\n\n\nif __name__ == \"__main__\":\n    spade.run(main(), embedded_xmpp_server=True)\n";
+
+const exampleTrace: TraceStep[] = [
+    {
+        "kind": "cmd",
+        "text": "uv run call_centre.py"
+    },
+    {
+        "kind": "msg",
+        "dir": "out",
+        "text": "llm · I was charged twice"
+    },
+    {
+        "kind": "info",
+        "text": "triage calls transfer_to_billing(note='Charged twice')"
+    },
+    {
+        "kind": "msg",
+        "dir": "in",
+        "text": "llm · I have refunded one of the charges."
+    },
+    {
+        "kind": "print",
+        "text": "billing > I have refunded one of the charges."
+    },
+    {
+        "kind": "msg",
+        "dir": "out",
+        "text": "llm · When will I get it?"
+    },
+    {
+        "kind": "msg",
+        "dir": "in",
+        "text": "llm · In 3 days."
+    },
+    {
+        "kind": "print",
+        "text": "billing > In 3 days."
+    },
+    {
+        "kind": "print",
+        "text": "the user talks now with billing@localhost"
+    },
+    {
+        "kind": "print",
+        "text": "triage: handed_off"
+    },
+    {
+        "kind": "print",
+        "text": "found: billing@localhost · Invoices, payments and refunds"
+    }
+];
+
+const challenges: Challenge[] = [
+    {
+        "type": "code",
+        "id": "support",
+        "prompt": "The model of triage wants to call <code>transfer_to_support</code>, but triage has no such tool, so it answers itself. <strong>Give triage the tool, so that support answers the user.</strong>",
+        "filename": "call_centre.py",
+        "command": "uv run call_centre.py",
+        "starter": "import spade\nfrom spade_llm import ChatAgent, HandoffTool, LLMAgent, ScriptedProvider, tool_call\n\n\nasync def main():\n    triage = LLMAgent(\n        \"triage@localhost\", \"secret\",\n        provider=ScriptedProvider([tool_call(\"transfer_to_support\", note=\"The app crashes\")]),\n        system_prompt=\"Transfer technical problems to the support agent.\",\n        tools=[],   # TODO: a tool to transfer the conversation to support@localhost\n    )\n    support = LLMAgent(\n        \"support@localhost\", \"secret\",\n        provider=ScriptedProvider([\"Update the app to version 2.1.\"]),\n    )\n    user = ChatAgent(\"user@localhost\", \"secret\", target_agent_jid=\"triage@localhost\",\n                     display_callback=lambda answer, sender: None)\n    await spade.start_agents([triage, support, user], barrier=True)\n\n    answer = await user.ask(\"The app crashes when I pay\")\n    print(f\"{user.last_response.sender.user} > {answer}\")\n    print(\"the user talks now with\", user.target_agent_jid)\n\n    for agent in (user, support, triage):\n        await agent.stop()\n\n\nif __name__ == \"__main__\":\n    spade.run(main(), embedded_xmpp_server=True)\n",
+        "solution": "import spade\nfrom spade_llm import ChatAgent, HandoffTool, LLMAgent, ScriptedProvider, tool_call\n\n\nasync def main():\n    triage = LLMAgent(\n        \"triage@localhost\", \"secret\",\n        provider=ScriptedProvider([tool_call(\"transfer_to_support\", note=\"The app crashes\")]),\n        system_prompt=\"Transfer technical problems to the support agent.\",\n        tools=[HandoffTool(\"support@localhost\", description=\"technical problems\")],\n    )\n    support = LLMAgent(\n        \"support@localhost\", \"secret\",\n        provider=ScriptedProvider([\"Update the app to version 2.1.\"]),\n    )\n    user = ChatAgent(\"user@localhost\", \"secret\", target_agent_jid=\"triage@localhost\",\n                     display_callback=lambda answer, sender: None)\n    await spade.start_agents([triage, support, user], barrier=True)\n\n    answer = await user.ask(\"The app crashes when I pay\")\n    print(f\"{user.last_response.sender.user} > {answer}\")\n    print(\"the user talks now with\", user.target_agent_jid)\n\n    for agent in (user, support, triage):\n        await agent.stop()\n\n\nif __name__ == \"__main__\":\n    spade.run(main(), embedded_xmpp_server=True)\n",
+        "expected": [
+            "support > Update the app to version 2.1.",
+            "the user talks now with support@localhost"
+        ],
+        "checks": [
+            {
+                "pattern": "HandoffTool\\(",
+                "message": "give triage a HandoffTool."
+            }
+        ],
+        "hint": "<code>HandoffTool(\"support@localhost\")</code> is named <code>transfer_to_support</code>."
+    },
+    {
+        "type": "code",
+        "id": "skill",
+        "prompt": "Two agents publish their card in the directory. <strong>Find only the agents that can translate</strong>, by their skill.",
+        "filename": "directory.py",
+        "command": "uv run directory.py",
+        "starter": "import spade\nfrom spade_llm import LLMAgent, ScriptedProvider\n\n\nasync def main():\n    agents = [\n        LLMAgent(\"weather@localhost\", \"secret\", provider=ScriptedProvider(), directory=True,\n                 description=\"Weather forecasts\", skills=[\"weather\", \"forecast\"]),\n        LLMAgent(\"translator@localhost\", \"secret\", provider=ScriptedProvider(), directory=True,\n                 description=\"Translates texts\", skills=[\"translation\", \"spanish\"]),\n        LLMAgent(\"assistant@localhost\", \"secret\", provider=ScriptedProvider()),\n    ]\n    await spade.start_agents(agents, barrier=True)\n    assistant = agents[-1]\n\n    cards = await assistant.find_agents()   # TODO: only the agents with the skill \"translation\"\n    print(\"found:\", [card.jid for card in cards])\n\n    for agent in agents:\n        await agent.stop()\n\n\nif __name__ == \"__main__\":\n    spade.run(main(), embedded_xmpp_server=True)\n",
+        "solution": "import spade\nfrom spade_llm import LLMAgent, ScriptedProvider\n\n\nasync def main():\n    agents = [\n        LLMAgent(\"weather@localhost\", \"secret\", provider=ScriptedProvider(), directory=True,\n                 description=\"Weather forecasts\", skills=[\"weather\", \"forecast\"]),\n        LLMAgent(\"translator@localhost\", \"secret\", provider=ScriptedProvider(), directory=True,\n                 description=\"Translates texts\", skills=[\"translation\", \"spanish\"]),\n        LLMAgent(\"assistant@localhost\", \"secret\", provider=ScriptedProvider()),\n    ]\n    await spade.start_agents(agents, barrier=True)\n    assistant = agents[-1]\n\n    cards = await assistant.find_agents(skill=\"translation\")\n    print(\"found:\", [card.jid for card in cards])\n\n    for agent in agents:\n        await agent.stop()\n\n\nif __name__ == \"__main__\":\n    spade.run(main(), embedded_xmpp_server=True)\n",
+        "expected": [
+            "found: ['translator@localhost']"
+        ],
+        "checks": [
+            {
+                "pattern": "skill\\s*=",
+                "message": "search by skill."
+            }
+        ],
+        "hint": "<code>find_agents</code> takes <code>query</code> (words) and <code>skill</code>."
+    },
+    {
+        "type": "choice",
+        "id": "tool-or-handoff",
+        "prompt": "A travel assistant needs the price of a flight from a pricing agent, and then writes a plan with it for the user. Handoff or <code>AgentTool</code>?",
+        "options": [
+            "A handoff to the pricing agent.",
+            "An <code>AgentTool</code>: the assistant keeps the conversation and uses the answer.",
+            "Either: they do the same.",
+            "Neither: the pricing agent must be in the directory."
+        ],
+        "answer": 1,
+        "explain": "After a handoff the pricing agent would talk with the user, and the assistant would not see its answer. An <code>AgentTool</code> returns the answer to the assistant, which writes the plan.",
+        "hint": "Who must write the final answer?"
+    }
+];
+---
+
+<LearnLayout
+    slug={slug}
+    course="advanced"
+    description="Agents that pass a conversation to each other: HandoffTool and Handoff, swarms without a coordinator, and the directory of agents, where each agent publishes an AgentCard and the others find it with find_agents."
+>
+    <StepPlayer captions={captions}>
+        <svg class="ln-scene" viewBox="0 0 640 250" role="img" aria-label="Animation: a triage agent hands a conversation to the billing agent, which answers the user from then on; the billing agent is found in the directory by its skills.">
+
+            <g class="ln-sc-agent" transform="translate(80 125)" style="--c:#f59e0b"><circle r="28" /><text class="ln-sc-glyph" y="10">☺</text><text class="ln-sc-label" y="50">user</text></g>
+            <g class="ln-sc-agent" transform="translate(300 60)" style="--c:#8b5cf6"><circle r="28" /><text class="ln-sc-glyph" y="10">✦</text><text class="ln-sc-label" y="50">triage</text></g>
+            <g class="ln-sc-agent" transform="translate(300 190)" style="--c:#8b5cf6"><circle r="28" /><text class="ln-sc-glyph" y="10">€</text><text class="ln-sc-label" y="50">billing</text></g>
+            <g class="ln-sv ln-s1 ln-s2"><path class="ln-sc-link" d="M 106 115 L 272 70" /><text class="ln-sc-note" x="170" y="78">charged twice</text></g>
+            <g class="ln-sv ln-s2"><path class="ln-sc-link" d="M 300 90 L 300 160" /><text class="ln-sc-note" x="400" y="120">transfer_to_billing</text><text class="ln-sc-note" x="400" y="138">note · history</text></g>
+            <g class="ln-sv ln-s3 ln-s4"><path class="ln-sc-link" d="M 272 182 L 106 135" /><text class="ln-sc-note" x="170" y="178">refunded</text><text class="l45-done" x="380" y="65">handed_off</text></g>
+            <g class="ln-sv ln-s4"><rect class="ln-sc-box" x="440" y="150" width="185" height="80" rx="8" /><text class="ln-sc-label" x="532" y="172">directory</text><text class="ln-sc-note" x="532" y="195">billing · refunds</text><text class="ln-sc-note" x="532" y="215">weather · forecast</text></g>
+        </svg>
+    </StepPlayer>
+
+    <div class="ln-prose">
+        <p>
+            In the first course an agent could ask another one with an <code>AgentTool</code> and write the
+            answer itself. Sometimes the other agent should <em>take over</em> the conversation and talk with the
+            user directly: a call centre transfers you to billing, and billing answers you from then on. That is a
+            <strong>handoff</strong>.
+        </p>
+
+        <h2>HandoffTool</h2>
+        <pre class="ln-code">{handoffSnippet}</pre>
+        <p>
+            The tool is called <code>transfer_to_&lt;agent&gt;</code>, with an optional <code>note</code>. When the
+            model calls it, the first agent sends the other one the last message, the history (the texts of the
+            user and the assistant) and the note, and its own conversation ends as <code>handed_off</code>. The
+            new agent answers in the same <code>thread</code>, with the <code>handoff_from</code> metadata. Any tool
+            can do the same by raising <code>Handoff</code>:
+        </p>
+        <pre class="ln-code">{raiseSnippet}</pre>
+        <p>
+            The example also publishes billing in the <strong>directory of agents</strong>:
+            <code>directory=True</code> publishes its card (JID, description, skills and tools) when it starts, and
+            removes it when it stops.
+        </p>
+    </div>
+
+    <LiveCodeRunner
+        filename="call_centre.py"
+        code={exampleCode}
+        runCommand="uv run call_centre.py"
+        agents={[
+    {
+        "id": "user",
+        "label": "user@localhost",
+        "icon": "person",
+        "color": "#f59e0b"
+    },
+    {
+        "id": "billing",
+        "label": "triage → billing",
+        "icon": "stars",
+        "color": "#8b5cf6"
+    }
+]}
+        trace={exampleTrace}
+    />
+
+    <div class="ln-prose">
+        <p>
+            The user wrote to triage, but both answers came from billing, and the second question went straight to
+            billing: the <code>ChatAgent</code> followed the handoff. Any other sender who keeps writing to triage
+            in that conversation is forwarded to billing. <code>on_conversation_end</code> of triage gets the
+            reason <code>handed_off</code>.
+        </p>
+
+        <h2>Swarms</h2>
+        <pre class="ln-code">{swarmSnippet}</pre>
+        <p>
+            Agents that can transfer the conversation to each other form a swarm: no coordinator, and the
+            conversation goes to whoever knows best. A conversation handed back to an agent that had it before
+            goes on there, with the whole history.
+        </p>
+
+        <h2>The directory of agents</h2>
+        <p>
+            The cards are kept in the PubSub service of the XMPP server (the embedded server of SPADE has one), so
+            agents of different processes and machines find each other. From code,
+            <code>await agent.find_agents(query, skill=...)</code> returns the matching cards: all the words of the
+            query must appear in the card. The model can search too:
+        </p>
+        <pre class="ln-code">{discoverySnippet}</pre>
+        <p>
+            <code>ask_agent</code> only asks agents of the directory, so the model cannot write to any address.
+        </p>
+
+        <div class="ln-callout">
+            <i class="bi bi-lightbulb"></i>
+            <p>
+                <strong>Key idea</strong>
+                With an <code>AgentTool</code> the first agent keeps the conversation; with a handoff the other agent takes it and talks with the user.
+            </p>
+        </div>
+
+        <div class="ln-callout" style="--c: #f59e0b">
+            <i class="bi bi-exclamation-triangle"></i>
+            <p>
+                <strong>Watch out</strong>
+                A handoff ends the conversation for the first agent: it does not see the rest. If it must check the result, use an <code>AgentTool</code> instead.
+            </p>
+        </div>
+    </div>
+
+    <Challenges slug={slug} items={challenges} />
+</LearnLayout>
+
+<style is:global>
+    .ln-scene text.l45-done {
+        fill: var(--ln-muted);
+        font-size: 12px;
+        font-style: italic;
+        text-anchor: middle;
+    }
+</style>

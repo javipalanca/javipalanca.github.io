@@ -1,18 +1,22 @@
 ---
 // Course navigation: sections, lessons, search and per-lesson progress.
 // Lessons that are not written yet are listed but not linked.
-import { sections, titleHtml, titleText, pad2 } from '../../data/learn';
+import { courses, lessonHref, titleHtml, titleText, pad2 } from '../../data/learn';
+import type { Course } from '../../data/learn';
 
 interface Props {
   current?: string;
+  course?: Course['id'];
 }
 
-const { current } = Astro.props;
+const { current, course = 'basics' } = Astro.props;
+const { sections, base } = courses[course];
+const other = course === 'basics' ? courses.advanced : courses.basics;
 ---
 
 <aside class="ln-side" aria-label="Course contents">
     <div class="ln-side-head">
-        <a class="ln-side-brand" href="/learn">Learn <span>SPADE</span></a>
+        <a class="ln-side-brand" href={base}>{course === 'advanced' ? <>Advanced <span>SPADE</span></> : <>Learn <span>SPADE</span></>}</a>
         <button class="ln-side-toggle" type="button" aria-expanded="false" aria-controls="ln-side-body">
             <i class="bi bi-list"></i>Lessons
         </button>
@@ -38,7 +42,7 @@ const { current } = Astro.props;
                                 {lesson.ready ? (
                                     <a
                                         class:list={['ln-side-item', { 'is-current': lesson.slug === current }]}
-                                        href={`/learn/${lesson.slug}`}
+                                        href={lessonHref(course, lesson.slug)}
                                         aria-current={lesson.slug === current ? 'page' : undefined}
                                         data-slug={lesson.slug}
                                         data-total={lesson.exercises ?? 0}
@@ -61,6 +65,11 @@ const { current } = Astro.props;
             ))}
             <p class="ln-side-empty">No lessons match your search.</p>
         </nav>
+
+        <a class="ln-side-other" href={other.base}>
+            <i class={`bi bi-${course === 'basics' ? 'mortarboard' : 'arrow-left'}`}></i>
+            {course === 'basics' ? 'Next: the advanced course' : 'Back to the first course'}
+        </a>
     </div>
 </aside>
 

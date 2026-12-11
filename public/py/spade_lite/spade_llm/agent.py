@@ -11,6 +11,7 @@ from spade.template import Template
 from .behaviour import LLMBehaviour
 from .context import ContextManager
 from .mcp import get_all_mcp_tools
+from .multiagent import DIRECTORY, HANDOFF_FROM, AgentCard, bare, find_cards
 from .providers import BaseLLMProvider
 from .tools import LLMTool
 
@@ -44,6 +45,7 @@ class LLMAgent(Agent):
         interrupt_to=None,
         description=None,
         skills=None,
+        directory=False,
         verify_security=False,
         **kwargs,
     ):
@@ -51,6 +53,7 @@ class LLMAgent(Agent):
         super().__init__(jid, password, verify_security=verify_security, **agent_kwargs)
         self.description = description
         self.skills = skills or []
+        self.directory = directory
         if not isinstance(provider, BaseLLMProvider):
             raise TypeError("provider must be an LLMProvider, as in LLMProvider(model=...)")
         for name, value in (
@@ -110,6 +113,32 @@ class LLMAgent(Agent):
         template = Template()
         template.set_metadata("message_type", "llm")
         self.add_behaviour(self.llm_behaviour, template)
+        if self.directory:
+            await self.publish_card()
+
+    def card(self):
+        """The card of the agent: its JID, description, skills and tools."""
+        return AgentCard(
+            jid=bare(self.jid),
+            description=self.description,
+            skills=list(self.skills),
+            tools=[{"name": tool.name, "description": tool.description} for tool in self.tools],
+        )
+
+    async def publish_card(self):
+        """Publish (or update) the card of the agent in the directory of agents."""
+        DIRECTORY[bare(self.jid)] = self.card()
+        return True
+
+    async def find_agents(self, query=None, skill=None):
+        """The cards of the directory that match a search: all the words of query, or a skill."""
+        await asyncio.sleep(0)
+        return find_cards(query, skill)
+
+    async def stop(self, timeout=5.0):
+        if self.directory:
+            DIRECTORY.pop(bare(self.jid), None)
+        await super().stop(timeout=timeout)
 
     def add_tool(self, tool):
         self._bind(tool)
@@ -133,6 +162,12 @@ class LLMAgent(Agent):
     async def ask_agent(self, jid, message, timeout=60.0):
         """Ask another agent from code and wait for its answer (None if it does not come)."""
         return await self.llm_behaviour.ask_agent(jid, message, timeout=timeout)
+
+    def get_usage(self, conversation_id=None):
+        return self.llm_behaviour.get_usage(conversation_id)
+
+    def get_pending_interrupts(self, conversation_id=None):
+        return self.llm_behaviour.get_pending_interrupts(conversation_id)
 
     def get_context_stats(self, conversation_id=None):
         return self.context.get_context_stats(conversation_id)
@@ -237,6 +272,8 @@ class ChatAgent(Agent):
     def _handle_response(self, msg):
         sender = str(msg.sender)
         message_type = msg.get_metadata("message_type")
+        if msg.get_metadata(HANDOFF_FROM) and msg.thread == self.thread:
+            self.target_agent_jid = bare(sender)   # the conversation was transferred
         if message_type == "interrupt":
             self.pending_question = (sender, msg.thread)
         if self.display_callback:

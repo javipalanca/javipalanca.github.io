@@ -1,0 +1,301 @@
+---
+import LearnLayout from '../../../layouts/LearnLayout.astro';
+import StepPlayer from '../../../components/learn/StepPlayer.astro';
+import Challenges from '../../../components/learn/Challenges.astro';
+import type { Challenge } from '../../../components/learn/Challenges.astro';
+import LiveCodeRunner from '../../../components/LiveCodeRunner.astro';
+import type { TraceStep } from '../../../components/LiveCodeRunner.astro';
+
+const slug = 'opentelemetry';
+const out = (text: string): TraceStep => ({ kind: 'print', text });
+
+const captions = [
+    'Logs and pages show one process. But a conversation can cross processes and machines: a waiter here, a kitchen there, a cashier somewhere else.',
+    '<strong>A span per message.</strong> With <code>spade.otel.instrument()</code>, sending a message is a <code>send</code> span and receiving it a <code>receive</code> span.',
+    '<strong>The trace travels with the message.</strong> Its context goes in the metadata (<code>traceparent</code>): the receiver continues the sender\'s trace, and its reply too.',
+    '<strong>One timeline.</strong> Jaeger, Tempo, Langfuse or Phoenix show the whole conversation — including the reasoning of SPADE-LLM agents — as one trace.',
+];
+
+const spans = [
+    { x: 150, w: 120, y: 70, label: 'send request', c: '#2f6bff', steps: 'ln-s2 ln-s3 ln-s4' },
+    { x: 240, w: 140, y: 110, label: 'receive request', c: '#10b981', steps: 'ln-s3 ln-s4' },
+    { x: 330, w: 120, y: 150, label: 'send inform', c: '#10b981', steps: 'ln-s3 ln-s4' },
+    { x: 420, w: 140, y: 190, label: 'receive inform', c: '#2f6bff', steps: 'ln-s3 ln-s4' },
+];
+
+const installSnippet = `uv add "spade[otel]" opentelemetry-exporter-otlp`;
+
+const setupSnippet = `from opentelemetry import trace
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+from opentelemetry.sdk.resources import Resource
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
+
+import spade.otel
+
+provider = TracerProvider(resource=Resource.create({"service.name": "restaurant"}))
+provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter()))   # e.g. a local Jaeger
+trace.set_tracer_provider(provider)
+
+spade.otel.instrument()                     # once, before or after creating the agents
+spade.otel.instrument(events=["presence", "bdi", "log"])   # other events as spans too`;
+
+const linkSnippet = `agent.web.start(port=10000, trace_url="http://localhost:16686/trace/{trace_id}")
+# or for every web interface:  export SPADE_TRACE_URL="http://localhost:16686/trace/{trace_id}"`;
+
+const exampleCode = `from opentelemetry import trace
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+import spade
+import spade.otel
+from spade.agent import Agent
+from spade.behaviour import CyclicBehaviour, OneShotBehaviour
+from spade.message import Message
+
+spans = InMemorySpanExporter()           # in a real system: OTLPSpanExporter() to Jaeger…
+provider = TracerProvider()
+provider.add_span_processor(SimpleSpanProcessor(spans))
+trace.set_tracer_provider(provider)
+spade.otel.instrument()
+
+
+class Kitchen(Agent):
+    class Cook(CyclicBehaviour):
+        async def run(self):
+            order = await self.receive(timeout=5)
+            if order:
+                reply = order.make_reply()
+                reply.set_metadata("performative", "inform")
+                reply.body = "ready: " + order.body
+                await self.send(reply)
+
+    async def setup(self):
+        self.add_behaviour(self.Cook())
+
+
+class Waiter(Agent):
+    class Order(OneShotBehaviour):
+        async def run(self):
+            msg = Message(to="kitchen@localhost", body="pizza")
+            msg.set_metadata("performative", "request")
+            await self.send(msg)
+            reply = await self.receive(timeout=5)
+            print(reply.body)
+            await self.agent.stop()
+
+    async def setup(self):
+        self.add_behaviour(self.Order())
+
+
+async def main():
+    kitchen = Kitchen("kitchen@localhost", "secret")
+    waiter = Waiter("waiter@localhost", "secret")
+    await kitchen.start()
+    await waiter.start()
+    await spade.wait_until_finished(waiter)
+    await kitchen.stop()
+
+    for span in sorted(spans.get_finished_spans(), key=lambda s: s.start_time):
+        print(f"{span.context.trace_id:032x}"[:8], span.name)
+
+
+if __name__ == "__main__":
+    spade.run(main(), embedded_xmpp_server=True)`;
+
+const exampleTrace: TraceStep[] = [
+    { kind: 'cmd', text: 'uv run restaurant.py' },
+    { kind: 'msg', dir: 'out', text: 'request · pizza · traceparent=00-667d91d0…' },
+    { kind: 'msg', dir: 'in', text: 'inform · ready: pizza · traceparent=00-667d91d0…' },
+    out('ready: pizza'),
+    out('667d91d0 send request'),
+    out('667d91d0 receive request'),
+    out('667d91d0 send inform'),
+    out('667d91d0 receive inform'),
+];
+
+const challenges: Challenge[] = [
+    {
+        type: 'choice',
+        id: 'same-trace',
+        prompt: 'The waiter and the kitchen run in two different programs, on two machines, each with its own tracer provider sending to the same Jaeger. Why do all four spans still end up in one trace?',
+        options: [
+            'Jaeger groups spans by the thread of the message.',
+            'Because the trace context travels in the metadata of each message (<code>traceparent</code>), and the receiving agent continues that trace.',
+            'It does not: each program makes its own trace, and Jaeger shows two.',
+            'Because both agents connect to the same XMPP server, which creates the trace.',
+        ],
+        answer: 1,
+        explain: 'This is W3C Trace Context: the sender puts <code>traceparent</code> (and <code>tracestate</code>) in the message, and SPADE on the other side reads it before starting the <code>receive</code> span. No shared server or clock is needed.',
+        hint: 'Look at the messages in the live preview: what do they carry besides their body?',
+    },
+    {
+        type: 'choice',
+        id: 'notify',
+        prompt: 'Right after receiving the order, the kitchen\'s behaviour also sends a brand new <code>Message</code> (not a reply) to the cashier. In which trace is the cashier\'s <code>receive</code> span?',
+        options: [
+            'In a new trace, because it is not a reply.',
+            'In no trace: only replies made with <code>make_reply()</code> are traced.',
+            'In the waiter\'s trace: what a behaviour sends after receiving a message belongs to the trace of that message, reply or not.',
+            'In the cashier\'s own trace, started when the cashier was created.',
+        ],
+        answer: 2,
+        explain: 'SPADE continues the trace of the message a behaviour received in everything that behaviour sends next. So a whole chain — waiter → kitchen → cashier — is one trace, which is exactly what you want to see when an order goes missing.',
+        hint: 'The trace follows the work, not the shape of the message.',
+    },
+    {
+        type: 'choice',
+        id: 'link',
+        prompt: 'You use Jaeger at <code>localhost:16686</code>. How do you make each message in the web interface link to its trace?',
+        options: [
+            'Nothing to do: the web interface embeds Jaeger.',
+            '<code>agent.web.start(trace_url="http://localhost:16686/trace/{trace_id}")</code>, or the variable <code>SPADE_TRACE_URL</code> for every web interface of the process.',
+            'Call <code>spade.otel.instrument(web=True)</code>.',
+            'Add the trace id to the body of each message.',
+        ],
+        answer: 1,
+        explain: 'The details of a traced message show its trace id. Given an address with <code>{trace_id}</code>, the web interface turns it into a link — and SPADE-LLM\'s inspector does the same for each conversation.',
+        hint: 'The web interface needs to know the address of your tracing tool.',
+    },
+];
+---
+
+<LearnLayout
+    slug={slug}
+    course="advanced"
+    description="Distributed tracing of SPADE agents with OpenTelemetry: spans for messages and FSM states, trace context in the message metadata, one trace across processes, and links from the web interface to Jaeger or Langfuse."
+>
+    <StepPlayer captions={captions}>
+        <svg class="ln-scene" viewBox="0 0 640 250" role="img" aria-label="Animation: the spans of a request and its reply between a waiter and a kitchen form one trace.">
+            <g class="ln-sc-agent" transform="translate(60 70)">
+                <circle r="24" /><text class="ln-sc-glyph" y="9">♠</text><text class="ln-sc-label" y="42">waiter</text>
+            </g>
+            <g class="ln-sc-agent" transform="translate(60 185)" style="--c:#10b981">
+                <circle r="24" /><text class="ln-sc-glyph" y="9">♠</text><text class="ln-sc-label" y="42">kitchen</text>
+            </g>
+
+            <g class="ln-sv ln-s1">
+                <text class="ln-sc-note" x="350" y="100">process A · machine 1</text>
+                <text class="ln-sc-note" x="350" y="190">process B · machine 2</text>
+                <line class="ln-sc-link" x1="120" y1="128" x2="590" y2="128" />
+            </g>
+
+            {spans.map((s) => (
+                <g class={`ln-sv ${s.steps}`}>
+                    <rect class="l32-span" x={s.x} y={s.y - 14} width={s.w} height="26" rx="6" style={`--c:${s.c}`} />
+                    <text class="l32-span-text" x={s.x + s.w / 2} y={s.y + 4}>{s.label}</text>
+                </g>
+            ))}
+
+            <g class="ln-sv ln-s3">
+                <text class="ln-sc-note" x="480" y="40">traceparent=00-667d91d0…</text>
+            </g>
+
+            <g class="ln-sv ln-s4">
+                <rect class="l32-trace" x="140" y="44" width="430" height="168" rx="12" />
+                <text class="ln-sc-label" x="355" y="36">trace 667d91d0 · Jaeger</text>
+                <text class="ln-sc-note" x="355" y="234">invoke_agent · chat · execute_tool (SPADE-LLM) join the same trace</text>
+            </g>
+        </svg>
+    </StepPlayer>
+
+    <div class="ln-prose">
+        <p>
+            The event bus, the web interface and the logs look inside one process. Real systems are spread over
+            several, and the question "what happened to this order?" crosses all of them. That is what
+            <strong>distributed tracing</strong> answers, and SPADE speaks its standard:
+            <a href="https://opentelemetry.io">OpenTelemetry</a>.
+        </p>
+
+        <h2>Installing and switching it on</h2>
+        <pre class="ln-code">{installSnippet}</pre>
+        <p>
+            Configure OpenTelemetry as usual — a tracer provider with an exporter to your tool — and then
+            instrument SPADE once:
+        </p>
+        <pre class="ln-code">{setupSnippet}</pre>
+        <p>
+            Until <code>instrument()</code> is called nothing is traced, so it costs nothing;
+            <code>spade.otel.uninstrument()</code> stops it again.
+        </p>
+
+        <h2>What becomes a span</h2>
+        <ul>
+            <li>Each message <strong>sent</strong>: <code>send &lt;performative&gt;</code>, and each message <strong>received</strong> by a behaviour: <code>receive &lt;performative&gt;</code>, with sender, receiver, thread and metadata as attributes.</li>
+            <li>Each <strong>state of an FSM</strong>, from when it starts until the next one (<code>fsm=False</code> to skip them).</li>
+            <li>Other events you ask for, by kind or family: <code>events=["presence", "bdi", "log"]</code>.</li>
+        </ul>
+        <p>
+            The trace context travels in the metadata of the message (<code>traceparent</code>,
+            <code>tracestate</code>). The receiver continues the sender's trace, and whatever a behaviour sends
+            after receiving a message belongs to that trace. SPADE-LLM uses the same context for its spans of
+            agents, model calls and tools.
+        </p>
+
+        <h2>From the web interface to the trace</h2>
+        <pre class="ln-code">{linkSnippet}</pre>
+    </div>
+
+    <LiveCodeRunner
+        filename="restaurant.py"
+        code={exampleCode}
+        runCommand="uv run restaurant.py"
+        agents={[
+            { id: 'waiter', label: 'waiter@localhost', icon: 'person', color: '#2f6bff' },
+            { id: 'kitchen', label: 'kitchen@localhost', icon: 'fire', color: '#10b981' },
+        ]}
+        trace={exampleTrace}
+    />
+
+    <div class="ln-prose">
+        <p>
+            The example keeps the spans in memory and prints them, so you can see them without installing a
+            tracing tool: four spans, one trace id. Replace <code>InMemorySpanExporter</code> with
+            <code>OTLPSpanExporter</code>, start Jaeger, and the same run appears as a timeline.
+        </p>
+
+        <div class="ln-callout">
+            <i class="bi bi-lightbulb"></i>
+            <p>
+                <strong>Key idea</strong>
+                Logs tell you what each agent did; a trace tells you what happened to one request, across every
+                agent and machine it touched.
+            </p>
+        </div>
+
+        <div class="ln-callout" style="--c: #f59e0b">
+            <i class="bi bi-exclamation-triangle"></i>
+            <p>
+                <strong>Watch out</strong>
+                The trace follows the behaviour that received the message. If you keep a message and act on it
+                later from <em>another</em> behaviour, what that behaviour sends starts a new trace. Do the work in
+                the behaviour that received it, or start your own span with the context of that message.
+            </p>
+        </div>
+    </div>
+
+    <Challenges slug={slug} items={challenges} />
+</LearnLayout>
+
+<style is:global>
+    .l32-span {
+        fill: color-mix(in srgb, var(--c) 18%, transparent);
+        stroke: var(--c);
+        stroke-width: 1.5;
+    }
+
+    .ln-scene text.l32-span-text {
+        font-size: 12px;
+        font-family: var(--bs-font-monospace, monospace);
+        text-anchor: middle;
+        fill: var(--ln-text);
+    }
+
+    .l32-trace {
+        fill: none;
+        stroke: #8b5cf6;
+        stroke-width: 2.5;
+        stroke-dasharray: 8 6;
+    }
+</style>

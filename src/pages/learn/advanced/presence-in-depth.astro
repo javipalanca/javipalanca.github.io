@@ -1,0 +1,217 @@
+---
+import LearnLayout from '../../../layouts/LearnLayout.astro';
+import StepPlayer from '../../../components/learn/StepPlayer.astro';
+import Challenges from '../../../components/learn/Challenges.astro';
+import type { Challenge } from '../../../components/learn/Challenges.astro';
+import LiveCodeRunner from '../../../components/LiveCodeRunner.astro';
+import type { TraceStep } from '../../../components/LiveCodeRunner.astro';
+
+const slug = 'presence-in-depth';
+
+const captions: string[] = [
+    "The dispatcher follows three workers. Presence tells it more than \"connected\": each worker also says <strong>how</strong> available it is.",
+    "<strong>Show and status.</strong> Ana is in a meeting (<code>dnd</code>), Cid went for a coffee (<code>away</code>), Bob just says he is there.",
+    "<strong>Work goes where it can be done.</strong> Before sending, the dispatcher checks the presence of its contacts and picks Bob.",
+    "<strong>Live.</strong> Every change reaches the followers at once, as an <code>on_available</code> call and as a <code>presence.changed</code> event on the bus."
+];
+
+const busySnippet = "from spade.presence import PresenceShow\n\nself.presence.set_presence(show=PresenceShow.DND, status=\"processing order 42\")\n...                                     # the work\nself.presence.set_presence(show=PresenceShow.CHAT, status=\"ready\")";
+
+const contactSnippet = "contact = self.presence.get_contact(\"bob@localhost\")   # ContactNotFound if it is not a contact\ncontact.is_available()                                 # any of its connections is available\ncontact.get_presence().show, contact.get_presence().status\ncontact.is_subscribed()                                # do we follow its presence?";
+
+const eventsSnippet = "for event in agent.events.list(kinds=[\"presence\"]):\n    print(event.kind, event.data)\n# presence.changed       a contact changed its presence\n# presence.own           the agent changed its own\n# presence.subscription  requests, approvals and cancellations (in and out)";
+
+const exampleCode = "import asyncio\n\nimport spade\nfrom spade.agent import Agent\nfrom spade.behaviour import OneShotBehaviour\nfrom spade.message import Message\nfrom spade.presence import PresenceShow\n\nWORKERS = [\"ana@localhost\", \"bob@localhost\", \"cid@localhost\"]\n\n\nBUSY = {PresenceShow.DND, PresenceShow.AWAY, PresenceShow.EXTENDED_AWAY}\n\n\ndef free_workers(presence):\n    \"\"\"The workers that are connected and neither busy nor away.\"\"\"\n    free = []\n    for jid, contact in presence.get_contacts().items():\n        if contact.is_available() and contact.get_presence().show not in BUSY:\n            free.append(jid)\n    return sorted(free)\n\n\nclass Worker(Agent):\n    class Work(OneShotBehaviour):\n        async def run(self):\n            job = await self.receive(timeout=5)\n            if job:\n                print(f\"{self.agent.name} does {job.body}\")\n\n    async def setup(self):\n        self.presence.approve_all = True          # anyone may follow its presence\n        self.add_behaviour(self.Work())\n\n\nclass Dispatcher(Agent):\n    class Assign(OneShotBehaviour):\n        async def run(self):\n            for jid in WORKERS:\n                self.presence.subscribe(jid)\n            await asyncio.sleep(1)                # the presences arrive\n            for jid, contact in sorted(self.presence.get_contacts().items()):\n                info = contact.get_presence()\n                print(f\"{jid}: {info.type.value if info else '-'} {info.show.value if info else ''} {info.status or ''}\".rstrip())\n            for jid in free_workers(self.presence):\n                await self.send(Message(to=jid, body=\"the report\"))\n                break\n\n    async def setup(self):\n        self.add_behaviour(self.Assign())\n\n\nasync def main():\n    ana, bob, cid = (Worker(jid, \"secret\") for jid in WORKERS)\n    dispatcher = Dispatcher(\"dispatcher@localhost\", \"secret\")\n    await spade.start_agents([ana, bob, cid, dispatcher], barrier=True)\n    ana.presence.set_presence(show=PresenceShow.DND, status=\"in a meeting\")\n    cid.presence.set_presence(show=PresenceShow.AWAY, status=\"coffee\")\n    await asyncio.sleep(2)\n    for agent in (ana, bob, cid, dispatcher):\n        await agent.stop()\n\n\nif __name__ == \"__main__\":\n    spade.run(main(), embedded_xmpp_server=True)\n";
+
+const exampleTrace: TraceStep[] = [
+    {
+        "kind": "cmd",
+        "text": "uv run dispatcher.py"
+    },
+    {
+        "kind": "sys",
+        "text": "the four agents begin together"
+    },
+    {
+        "kind": "info",
+        "text": "ana: dnd 'in a meeting' · cid: away 'coffee'"
+    },
+    {
+        "kind": "print",
+        "text": "ana@localhost: available dnd in a meeting"
+    },
+    {
+        "kind": "print",
+        "text": "bob@localhost: available none"
+    },
+    {
+        "kind": "print",
+        "text": "cid@localhost: available away coffee"
+    },
+    {
+        "kind": "msg",
+        "dir": "out",
+        "text": "the report → bob"
+    },
+    {
+        "kind": "print",
+        "text": "bob does the report"
+    }
+];
+
+const challenges: Challenge[] = [
+    {
+        "type": "code",
+        "id": "free",
+        "prompt": "The dispatcher sends the report to Ana, who is in a meeting. <strong>Make <code>free_workers()</code> skip the workers that are busy (<code>dnd</code>) or away</strong>, so the report goes to Bob.",
+        "filename": "dispatcher.py",
+        "command": "uv run dispatcher.py",
+        "starter": "import asyncio\n\nimport spade\nfrom spade.agent import Agent\nfrom spade.behaviour import OneShotBehaviour\nfrom spade.message import Message\nfrom spade.presence import PresenceShow\n\nWORKERS = [\"ana@localhost\", \"bob@localhost\", \"cid@localhost\"]\n\n\ndef free_workers(presence):\n    \"\"\"The workers that are connected and neither busy nor away.\"\"\"\n    # TODO: skip the workers that are busy (dnd) or away\n    free = []\n    for jid, contact in presence.get_contacts().items():\n        if contact.is_available():\n            free.append(jid)\n    return sorted(free)\n\n\nclass Worker(Agent):\n    class Work(OneShotBehaviour):\n        async def run(self):\n            job = await self.receive(timeout=5)\n            if job:\n                print(f\"{self.agent.name} does {job.body}\")\n\n    async def setup(self):\n        self.presence.approve_all = True          # anyone may follow its presence\n        self.add_behaviour(self.Work())\n\n\nclass Dispatcher(Agent):\n    class Assign(OneShotBehaviour):\n        async def run(self):\n            for jid in WORKERS:\n                self.presence.subscribe(jid)\n            await asyncio.sleep(1)                # the presences arrive\n            for jid, contact in sorted(self.presence.get_contacts().items()):\n                info = contact.get_presence()\n                print(f\"{jid}: {info.type.value if info else '-'} {info.show.value if info else ''} {info.status or ''}\".rstrip())\n            for jid in free_workers(self.presence):\n                await self.send(Message(to=jid, body=\"the report\"))\n                break\n\n    async def setup(self):\n        self.add_behaviour(self.Assign())\n\n\nasync def main():\n    ana, bob, cid = (Worker(jid, \"secret\") for jid in WORKERS)\n    dispatcher = Dispatcher(\"dispatcher@localhost\", \"secret\")\n    await spade.start_agents([ana, bob, cid, dispatcher], barrier=True)\n    ana.presence.set_presence(show=PresenceShow.DND, status=\"in a meeting\")\n    cid.presence.set_presence(show=PresenceShow.AWAY, status=\"coffee\")\n    await asyncio.sleep(2)\n    for agent in (ana, bob, cid, dispatcher):\n        await agent.stop()\n\n\nif __name__ == \"__main__\":\n    spade.run(main(), embedded_xmpp_server=True)\n",
+        "solution": "import asyncio\n\nimport spade\nfrom spade.agent import Agent\nfrom spade.behaviour import OneShotBehaviour\nfrom spade.message import Message\nfrom spade.presence import PresenceShow\n\nWORKERS = [\"ana@localhost\", \"bob@localhost\", \"cid@localhost\"]\n\n\nBUSY = {PresenceShow.DND, PresenceShow.AWAY, PresenceShow.EXTENDED_AWAY}\n\n\ndef free_workers(presence):\n    \"\"\"The workers that are connected and neither busy nor away.\"\"\"\n    free = []\n    for jid, contact in presence.get_contacts().items():\n        if contact.is_available() and contact.get_presence().show not in BUSY:\n            free.append(jid)\n    return sorted(free)\n\n\nclass Worker(Agent):\n    class Work(OneShotBehaviour):\n        async def run(self):\n            job = await self.receive(timeout=5)\n            if job:\n                print(f\"{self.agent.name} does {job.body}\")\n\n    async def setup(self):\n        self.presence.approve_all = True          # anyone may follow its presence\n        self.add_behaviour(self.Work())\n\n\nclass Dispatcher(Agent):\n    class Assign(OneShotBehaviour):\n        async def run(self):\n            for jid in WORKERS:\n                self.presence.subscribe(jid)\n            await asyncio.sleep(1)                # the presences arrive\n            for jid, contact in sorted(self.presence.get_contacts().items()):\n                info = contact.get_presence()\n                print(f\"{jid}: {info.type.value if info else '-'} {info.show.value if info else ''} {info.status or ''}\".rstrip())\n            for jid in free_workers(self.presence):\n                await self.send(Message(to=jid, body=\"the report\"))\n                break\n\n    async def setup(self):\n        self.add_behaviour(self.Assign())\n\n\nasync def main():\n    ana, bob, cid = (Worker(jid, \"secret\") for jid in WORKERS)\n    dispatcher = Dispatcher(\"dispatcher@localhost\", \"secret\")\n    await spade.start_agents([ana, bob, cid, dispatcher], barrier=True)\n    ana.presence.set_presence(show=PresenceShow.DND, status=\"in a meeting\")\n    cid.presence.set_presence(show=PresenceShow.AWAY, status=\"coffee\")\n    await asyncio.sleep(2)\n    for agent in (ana, bob, cid, dispatcher):\n        await agent.stop()\n\n\nif __name__ == \"__main__\":\n    spade.run(main(), embedded_xmpp_server=True)\n",
+        "expected": [
+            "ana@localhost: available dnd in a meeting",
+            "bob@localhost: available none",
+            "cid@localhost: available away coffee",
+            "bob does the report"
+        ],
+        "checks": [
+            {
+                "pattern": "PresenceShow\\.DND",
+                "message": "check the show of each contact (PresenceShow.DND, AWAY...)."
+            }
+        ],
+        "hint": "contact.get_presence().show is a PresenceShow: leave out DND, AWAY and EXTENDED_AWAY."
+    },
+    {
+        "type": "choice",
+        "id": "direction",
+        "prompt": "The dispatcher subscribed to Bob, and Bob approved it. Can Bob see when the dispatcher goes offline?",
+        "options": [
+            "Yes: a subscription is shared by both agents.",
+            "No: Bob would have to subscribe to the dispatcher too.",
+            "Only if Bob is a contact with show <code>chat</code>.",
+            "Only through the web interface."
+        ],
+        "answer": 1,
+        "explain": "A subscription goes one way: the dispatcher receives Bob's presence. For both to see each other, both subscribe (the contact then has the subscription <code>both</code>).",
+        "hint": "Following someone is not the same as being followed."
+    },
+    {
+        "type": "choice",
+        "id": "events",
+        "prompt": "You want to log every change of presence that one agent sees, without touching its callbacks. What do you use?",
+        "options": [
+            "Override <code>on_available</code> and <code>on_unavailable</code> anyway.",
+            "<code>agent.events.subscribe(kinds=[\"presence\"])</code>, or <code>list(kinds=[\"presence\"])</code>.",
+            "Ask the XMPP server for the log of presences.",
+            "A template with <code>performative=presence</code>."
+        ],
+        "answer": 1,
+        "explain": "Presence publishes <code>presence.changed</code>, <code>presence.own</code> and <code>presence.subscription</code> on the event bus, next to messages and behaviours. Your callbacks stay as they are.",
+        "hint": "Everything that happens inside an agent has an event."
+    }
+];
+---
+
+<LearnLayout
+    slug={slug}
+    course="advanced"
+    description="Presence for coordination in SPADE: show and status to say busy or away, choosing who to send work to from the presence of the contacts, subscriptions in one direction, pending requests, presence events and the Presence page of the web interface."
+>
+    <StepPlayer captions={captions}>
+        <svg class="ln-scene" viewBox="0 0 640 250" role="img" aria-label="Animation: a dispatcher reads the presence of three workers and sends the work only to the one that is available and not busy.">
+
+            <g class="ln-sc-agent" transform="translate(110 125)"><circle r="28" /><text class="ln-sc-glyph" y="10">♠</text><text class="ln-sc-label" y="48">dispatcher</text></g>
+            <g class="ln-sc-agent" transform="translate(500 50)" style="--c:#ef4444"><circle r="22" /><text class="ln-sc-glyph" y="8">♠</text><text class="ln-sc-label" x="70" y="5">ana</text></g>
+            <g class="ln-sc-agent" transform="translate(500 125)" style="--c:#10b981"><circle r="22" /><text class="ln-sc-glyph" y="8">♠</text><text class="ln-sc-label" x="70" y="5">bob</text></g>
+            <g class="ln-sc-agent" transform="translate(500 200)" style="--c:#f59e0b"><circle r="22" /><text class="ln-sc-glyph" y="8">♠</text><text class="ln-sc-label" x="70" y="5">cid</text></g>
+            <g class="ln-sv ln-s2 ln-s3 ln-s4">
+                <text class="ln-sc-note" x="400" y="40">dnd</text><text class="ln-sc-note" x="400" y="58">in a meeting</text>
+                <text class="ln-sc-note" x="400" y="130">available</text>
+                <text class="ln-sc-note" x="400" y="198">away</text><text class="ln-sc-note" x="400" y="216">coffee</text>
+            </g>
+            <g class="ln-sv ln-s1"><line class="ln-sc-link" x1="140" y1="115" x2="475" y2="55" /><line class="ln-sc-link" x1="140" y1="125" x2="475" y2="125" /><line class="ln-sc-link" x1="140" y1="135" x2="475" y2="195" /><text class="ln-sc-note" x="300" y="235">subscribed to their presence</text></g>
+            <g class="ln-sv ln-s3"><line class="ln-sc-link" x1="140" y1="125" x2="475" y2="125" /><text class="ln-sc-note" x="290" y="115">"the report" → bob</text></g>
+            <g class="ln-sv ln-s4"><text class="ln-sc-note" x="290" y="115">presence.changed · bob · dnd</text><text class="ln-sc-note" x="290" y="235">on_available(peer_jid, presence_info, last_presence)</text></g>
+        </svg>
+    </StepPlayer>
+
+    <div class="ln-prose">
+        <p>
+            The first course showed how to follow other agents and react when they come and go. In a real system
+            presence is also a cheap, live way to <strong>coordinate</strong>: each agent says whether it can
+            take work, and the others read it before sending.
+        </p>
+
+        <h2>Saying you are busy</h2>
+        <pre class="ln-code">{busySnippet}</pre>
+        <p>
+            The show (<code>chat</code>, <code>away</code>, <code>xa</code>, <code>dnd</code>) and the status text
+            reach every follower at once. A freshly started agent is available with show <code>none</code>: no
+            detail, just there.
+        </p>
+
+        <h2>Reading the others</h2>
+        <pre class="ln-code">{contactSnippet}</pre>
+    </div>
+
+    <LiveCodeRunner
+        filename="dispatcher.py"
+        code={exampleCode}
+        runCommand="uv run dispatcher.py"
+        agents={[
+    {
+        "id": "dispatcher",
+        "label": "dispatcher@localhost",
+        "icon": "diagram-3",
+        "color": "#2f6bff"
+    },
+    {
+        "id": "workers",
+        "label": "ana, bob, cid",
+        "icon": "people",
+        "color": "#10b981"
+    }
+]}
+        trace={exampleTrace}
+    />
+
+    <div class="ln-prose">
+        <p>
+            The dispatcher does not ask anyone whether they are free: it already knows. That is the strength of
+            presence: no messages back and forth, and the information is always current.
+        </p>
+
+        <h2>Subscriptions, events and the web</h2>
+        <p>
+            A subscription goes in one direction: following someone does not make them follow you. Requests that
+            nobody has answered wait in <code>presence.pending_subscriptions</code>, and
+            <code>approve_subscription()</code> / <code>reject_subscription()</code> answer them. Everything that
+            happens with presence is also on the event bus:
+        </p>
+        <pre class="ln-code">{eventsSnippet}</pre>
+        <p>
+            The <strong>Presence</strong> page of the web interface shows the contacts with their show and status,
+            lets you change the agent's own presence and answer the pending requests. Barriers use presence too,
+            but <em>directed</em>: sent to a few agents, without subscriptions.
+        </p>
+
+        <div class="ln-callout">
+            <i class="bi bi-lightbulb"></i>
+            <p>
+                <strong>Key idea</strong>
+                Presence is shared state that every follower sees live. Use show and status to say whether you can take work, and read them before you send it.
+            </p>
+        </div>
+
+        <div class="ln-callout" style="--c: #f59e0b">
+            <i class="bi bi-exclamation-triangle"></i>
+            <p>
+                <strong>Watch out</strong>
+                Presence says what an agent <em>announces</em>, not what it does. An agent that crashes without disconnecting can look available for a while: keep timeouts on your requests anyway.
+            </p>
+        </div>
+    </div>
+
+    <Challenges slug={slug} items={challenges} />
+</LearnLayout>

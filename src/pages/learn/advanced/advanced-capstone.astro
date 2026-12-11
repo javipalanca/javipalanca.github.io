@@ -1,0 +1,247 @@
+---
+import LearnLayout from '../../../layouts/LearnLayout.astro';
+import StepPlayer from '../../../components/learn/StepPlayer.astro';
+import Challenges from '../../../components/learn/Challenges.astro';
+import type { Challenge } from '../../../components/learn/Challenges.astro';
+import LiveCodeRunner from '../../../components/LiveCodeRunner.astro';
+import type { TraceStep } from '../../../components/LiveCodeRunner.astro';
+
+const slug = 'advanced-capstone';
+
+const captions: string[] = [
+    "<strong>Together.</strong> The seller (LLM), the buyer (BDI) and the broker start at a barrier: nobody talks before everyone is there.",
+    "<strong>Ask.</strong> The broker asks the seller for prices. The model of the seller calls a tool, <code>catalogue</code>, and answers.",
+    "<strong>Decide.</strong> The broker turns each price into a belief of the buyer, whose plans decide: buy below the budget, or not.",
+    "<strong>Show and debug.</strong> The broker serves the deals on its own page. The inspectors, the events and the traces show why each agent did what it did."
+];
+
+const webSnippet = "broker.web.start(hostname=\"localhost\", port=10000, token=\"secret\")\n# http://localhost:10000/api/deals          your page: public\n# http://localhost:10000/spade/             the dashboard: needs the token\nseller.web.start(port=10001)                # /spade/ext/llm/ : the LLM inspector\nbuyer.web.start(port=10002)                 # /spade/ext/bdi/ : the BDI inspector";
+
+const processSnippet = "spade.run(main(), embedded_xmpp_server=True, web=9000)\n# http://localhost:9000/ : every agent of the process, the messages between them,\n# the barriers, the logs";
+
+const traceSnippet = "import spade.otel\nspade.otel.instrument()      # the messages between agents are spans\n# spade_llm traces each answer too: a request that crosses the broker, the seller\n# and the buyer is one trace in Jaeger, Tempo, Langfuse or Phoenix";
+
+const exampleCode = "import asyncio\nfrom pathlib import Path\n\nimport spade\nfrom spade.agent import Agent\nfrom spade.behaviour import OneShotBehaviour\nfrom spade.message import Message\nfrom spade_bdi.bdi import BDIAgent\nfrom spade_llm import LLMAgent, ScriptedProvider, tool, tool_call\n\nBUYER = \"\"\"\n+price(Product, P) : P < 50 <- .print(\"buy\", Product, \"at\", P).\n+price(Product, P) : P >= 50 <- .print(Product, \"is too expensive at\", P).\n\"\"\"\n\n\n@tool\ndef catalogue(product: str) -> str:\n    \"\"\"The price of a product, in EUR.\"\"\"\n    return {\"chair\": \"35\", \"lamp\": \"80\"}.get(product, \"unknown\")\n\n\nclass Broker(OneShotBehaviour):\n    \"\"\"Asks the seller (an LLM agent) and tells the buyer (a BDI agent).\"\"\"\n\n    async def run(self):\n        for product in (\"chair\", \"lamp\"):\n            msg = Message(to=\"seller@localhost\", body=f\"Price of a {product}?\", thread=product)\n            msg.set_metadata(\"message_type\", \"llm\")\n            await self.send(msg)\n            reply = await self.receive(timeout=10)\n            price = int(reply.body)\n            self.agent.deals.append({\"product\": product, \"price\": price})\n            self.agent.buyer.bdi.set_belief(\"price\", product, price)\n\n\nasync def main():\n    Path(\"buyer.asl\").write_text(BUYER)\n    seller = LLMAgent(\n        \"seller@localhost\", \"secret\", tools=[catalogue],\n        provider=ScriptedProvider([\n            tool_call(\"catalogue\", product=\"chair\"),\n            lambda messages, tools: messages[-1][\"content\"],    # answers with the price\n            tool_call(\"catalogue\", product=\"lamp\"),\n            lambda messages, tools: messages[-1][\"content\"],\n        ]),\n    )\n    buyer = BDIAgent(\"buyer@localhost\", \"secret\", \"buyer.asl\")\n    broker = Agent(\"broker@localhost\", \"secret\")\n    broker.buyer, broker.deals = buyer, []\n\n    async def deals(request):        # the market's own page: GET /api/deals\n        return {\"deals\": broker.deals}\n    broker.web.add_get(\"/api/deals\", deals, None)\n\n    await spade.start_agents([seller, buyer, broker], barrier=True)   # nobody talks too early\n    broker.add_behaviour(Broker())\n    await asyncio.sleep(2)\n\n    print(\"deals:\", broker.deals)\n    print(\"seller:\", sorted({e.kind for e in seller.events.list(kinds=[\"llm\"])}))\n    for agent in (broker, buyer, seller):\n        await agent.stop()\n\n\nif __name__ == \"__main__\":\n    spade.run(main(), embedded_xmpp_server=True)\n";
+
+const exampleTrace: TraceStep[] = [
+    {
+        "kind": "cmd",
+        "text": "uv run market.py"
+    },
+    {
+        "kind": "sys",
+        "text": "start_agents([seller, buyer, broker], barrier=True)"
+    },
+    {
+        "kind": "msg",
+        "dir": "out",
+        "text": "llm · Price of a chair?"
+    },
+    {
+        "kind": "msg",
+        "dir": "in",
+        "text": "llm · 35"
+    },
+    {
+        "kind": "info",
+        "text": "buyer.bdi.set_belief(\"price\", \"chair\", 35)"
+    },
+    {
+        "kind": "print",
+        "text": "buyer@localhost buy chair at 35"
+    },
+    {
+        "kind": "msg",
+        "dir": "out",
+        "text": "llm · Price of a lamp?"
+    },
+    {
+        "kind": "msg",
+        "dir": "in",
+        "text": "llm · 80"
+    },
+    {
+        "kind": "print",
+        "text": "buyer@localhost lamp is too expensive at 80"
+    },
+    {
+        "kind": "print",
+        "text": "deals: [{'product': 'chair', 'price': 35}, {'product': 'lamp', 'price': 80}]"
+    },
+    {
+        "kind": "print",
+        "text": "seller: ['llm.conversation', 'llm.message', 'llm.model.request', 'llm.model.response', 'llm.response', 'llm.tool.call', 'llm.tool.result']"
+    }
+];
+
+const challenges: Challenge[] = [
+    {
+        "type": "code",
+        "id": "budget",
+        "prompt": "The buyer now has a budget of 100 EUR. <strong>Change its plans so that it buys everything below 100.</strong>",
+        "filename": "market.py",
+        "command": "uv run market.py",
+        "starter": "import asyncio\nfrom pathlib import Path\n\nimport spade\nfrom spade.agent import Agent\nfrom spade.behaviour import OneShotBehaviour\nfrom spade.message import Message\nfrom spade_bdi.bdi import BDIAgent\nfrom spade_llm import LLMAgent, ScriptedProvider, tool, tool_call\n\nBUYER = \"\"\"\n// TODO: the budget is now 100 EUR\n+price(Product, P) : P < 50 <- .print(\"buy\", Product, \"at\", P).\n+price(Product, P) : P >= 50 <- .print(Product, \"is too expensive at\", P).\n\"\"\"\n\n\n@tool\ndef catalogue(product: str) -> str:\n    \"\"\"The price of a product, in EUR.\"\"\"\n    return {\"chair\": \"35\", \"lamp\": \"80\"}.get(product, \"unknown\")\n\n\nclass Broker(OneShotBehaviour):\n    \"\"\"Asks the seller (an LLM agent) and tells the buyer (a BDI agent).\"\"\"\n\n    async def run(self):\n        for product in (\"chair\", \"lamp\"):\n            msg = Message(to=\"seller@localhost\", body=f\"Price of a {product}?\", thread=product)\n            msg.set_metadata(\"message_type\", \"llm\")\n            await self.send(msg)\n            reply = await self.receive(timeout=10)\n            price = int(reply.body)\n            self.agent.deals.append({\"product\": product, \"price\": price})\n            self.agent.buyer.bdi.set_belief(\"price\", product, price)\n\n\nasync def main():\n    Path(\"buyer.asl\").write_text(BUYER)\n    seller = LLMAgent(\n        \"seller@localhost\", \"secret\", tools=[catalogue],\n        provider=ScriptedProvider([\n            tool_call(\"catalogue\", product=\"chair\"),\n            lambda messages, tools: messages[-1][\"content\"],    # answers with the price\n            tool_call(\"catalogue\", product=\"lamp\"),\n            lambda messages, tools: messages[-1][\"content\"],\n        ]),\n    )\n    buyer = BDIAgent(\"buyer@localhost\", \"secret\", \"buyer.asl\")\n    broker = Agent(\"broker@localhost\", \"secret\")\n    broker.buyer, broker.deals = buyer, []\n\n    async def deals(request):        # the market's own page: GET /api/deals\n        return {\"deals\": broker.deals}\n    broker.web.add_get(\"/api/deals\", deals, None)\n\n    await spade.start_agents([seller, buyer, broker], barrier=True)   # nobody talks too early\n    broker.add_behaviour(Broker())\n    await asyncio.sleep(2)\n\n    print(\"deals:\", broker.deals)\n    print(\"seller:\", sorted({e.kind for e in seller.events.list(kinds=[\"llm\"])}))\n    for agent in (broker, buyer, seller):\n        await agent.stop()\n\n\nif __name__ == \"__main__\":\n    spade.run(main(), embedded_xmpp_server=True)\n",
+        "solution": "import asyncio\nfrom pathlib import Path\n\nimport spade\nfrom spade.agent import Agent\nfrom spade.behaviour import OneShotBehaviour\nfrom spade.message import Message\nfrom spade_bdi.bdi import BDIAgent\nfrom spade_llm import LLMAgent, ScriptedProvider, tool, tool_call\n\nBUYER = \"\"\"\n+price(Product, P) : P < 100 <- .print(\"buy\", Product, \"at\", P).\n+price(Product, P) : P >= 100 <- .print(Product, \"is too expensive at\", P).\n\"\"\"\n\n\n@tool\ndef catalogue(product: str) -> str:\n    \"\"\"The price of a product, in EUR.\"\"\"\n    return {\"chair\": \"35\", \"lamp\": \"80\"}.get(product, \"unknown\")\n\n\nclass Broker(OneShotBehaviour):\n    \"\"\"Asks the seller (an LLM agent) and tells the buyer (a BDI agent).\"\"\"\n\n    async def run(self):\n        for product in (\"chair\", \"lamp\"):\n            msg = Message(to=\"seller@localhost\", body=f\"Price of a {product}?\", thread=product)\n            msg.set_metadata(\"message_type\", \"llm\")\n            await self.send(msg)\n            reply = await self.receive(timeout=10)\n            price = int(reply.body)\n            self.agent.deals.append({\"product\": product, \"price\": price})\n            self.agent.buyer.bdi.set_belief(\"price\", product, price)\n\n\nasync def main():\n    Path(\"buyer.asl\").write_text(BUYER)\n    seller = LLMAgent(\n        \"seller@localhost\", \"secret\", tools=[catalogue],\n        provider=ScriptedProvider([\n            tool_call(\"catalogue\", product=\"chair\"),\n            lambda messages, tools: messages[-1][\"content\"],    # answers with the price\n            tool_call(\"catalogue\", product=\"lamp\"),\n            lambda messages, tools: messages[-1][\"content\"],\n        ]),\n    )\n    buyer = BDIAgent(\"buyer@localhost\", \"secret\", \"buyer.asl\")\n    broker = Agent(\"broker@localhost\", \"secret\")\n    broker.buyer, broker.deals = buyer, []\n\n    async def deals(request):        # the market's own page: GET /api/deals\n        return {\"deals\": broker.deals}\n    broker.web.add_get(\"/api/deals\", deals, None)\n\n    await spade.start_agents([seller, buyer, broker], barrier=True)   # nobody talks too early\n    broker.add_behaviour(Broker())\n    await asyncio.sleep(2)\n\n    print(\"deals:\", broker.deals)\n    print(\"seller:\", sorted({e.kind for e in seller.events.list(kinds=[\"llm\"])}))\n    for agent in (broker, buyer, seller):\n        await agent.stop()\n\n\nif __name__ == \"__main__\":\n    spade.run(main(), embedded_xmpp_server=True)\n",
+        "expected": [
+            "buyer@localhost buy chair at 35",
+            "buyer@localhost buy lamp at 80",
+            "deals: [{'product': 'chair', 'price': 35}, {'product': 'lamp', 'price': 80}]",
+            "seller: ['llm.conversation', 'llm.message', 'llm.model.request', 'llm.model.response', 'llm.response', 'llm.tool.call', 'llm.tool.result']"
+        ],
+        "checks": [
+            {
+                "pattern": "P\\s*<\\s*100",
+                "message": "the plan that buys should accept prices below 100."
+            }
+        ],
+        "hint": "The contexts of both plans compare the price with the budget: <code>P &lt; 50</code> and <code>P &gt;= 50</code>."
+    },
+    {
+        "type": "choice",
+        "id": "where",
+        "prompt": "The broker logs \"lamp 80\", but the buyer does not print anything for the lamp. Where do you look first?",
+        "options": [
+            "The LLM inspector of the seller.",
+            "The BDI inspector of the buyer: its beliefs, the plans for <code>+price</code> and the <code>bdi.goal.failed</code> events.",
+            "The barrier of the process view.",
+            "The logs of the XMPP server."
+        ],
+        "answer": 1,
+        "explain": "The price arrived (the broker saw it), so the problem is in the reasoning of the buyer: maybe no plan's context is true for 80. The BDI inspector shows the belief, the plans and the goals that had no applicable plan.",
+        "hint": "The message reached the broker with the right price. Who decides after that?"
+    },
+    {
+        "type": "choice",
+        "id": "barrier",
+        "prompt": "Without <code>barrier=True</code>, what could go wrong in this market?",
+        "options": [
+            "Nothing: the agents start in order.",
+            "The broker could ask before the seller is connected, and the question would be lost.",
+            "The seller could not call its tool.",
+            "The buyer would ignore beliefs set from Python."
+        ],
+        "answer": 1,
+        "explain": "Starting agents is asynchronous: an agent that sends at once can talk to one that is not connected yet. The barrier releases them together, when all are there.",
+        "hint": "Lesson 5."
+    }
+];
+---
+
+<LearnLayout
+    slug={slug}
+    course="advanced"
+    description="The final project of the advanced course: a market where an LLM seller, a BDI buyer and a broker start together at a barrier, the broker serves its own web page, and the whole system is debugged with the inspectors, the events and the traces."
+>
+    <StepPlayer captions={captions}>
+        <svg class="ln-scene" viewBox="0 0 640 250" role="img" aria-label="Animation: three agents of a market start together, the broker asks an LLM seller for prices and tells a BDI buyer, which decides; the broker shows the deals on its own web page.">
+
+            <g class="ln-sc-agent" transform="translate(100 125)" style="--c:#2f6bff"><circle r="30" /><text class="ln-sc-glyph" y="11">⇄</text><text class="ln-sc-label" y="52">broker</text></g>
+            <g class="ln-sc-agent" transform="translate(380 55)" style="--c:#8b5cf6"><circle r="30" /><text class="ln-sc-glyph" y="11">✦</text><text class="ln-sc-label" y="52">seller (LLM)</text></g>
+            <g class="ln-sc-agent" transform="translate(380 185)" style="--c:#ec4899"><circle r="30" /><text class="ln-sc-glyph" y="11">♠</text><text class="ln-sc-label" y="52">buyer (BDI)</text></g>
+            <g class="ln-sv ln-s1"><rect class="l47-barrier" x="20" y="8" width="600" height="238" rx="16" /><text class="ln-sc-note" x="560" y="130">barrier=True</text></g>
+            <g class="ln-sv ln-s2"><path class="ln-sc-link" d="M 128 112 L 352 66" /><text class="ln-sc-note" x="230" y="70">Price of a lamp?</text><text class="ln-sc-note" x="530" y="60">catalogue("lamp") → 80</text></g>
+            <g class="ln-sv ln-s3"><path class="ln-sc-link" d="M 128 138 L 352 178" /><text class="ln-sc-note" x="220" y="190">price(lamp, 80)</text><text class="ln-sc-note" x="530" y="200">80 ≥ 50: too expensive</text></g>
+            <g class="ln-sv ln-s4"><rect class="ln-sc-box" x="470" y="95" width="160" height="60" rx="8" /><text class="ln-sc-label" x="550" y="118">GET /api/deals</text><text class="ln-sc-note" x="550" y="140">/spade/ext/llm · /bdi</text></g>
+        </svg>
+    </StepPlayer>
+
+    <div class="ln-prose">
+        <p>
+            The last project puts the course together. A small market with three kinds of agents: a
+            <strong>seller</strong> that answers with a language model and a tool, a <strong>buyer</strong> that
+            decides with BDI plans, and a <strong>broker</strong>, a plain SPADE agent, that connects them and shows
+            the deals on its own web page.
+        </p>
+        <ul>
+            <li>They start <strong>at a barrier</strong> (lesson 5): the broker does not ask before the seller can answer.</li>
+            <li>The broker sends the seller messages of type <code>llm</code>, the ones an <code>LLMAgent</code> answers.</li>
+            <li>Each price becomes a <strong>belief</strong> of the buyer with <code>set_belief</code> (lesson 14), and its plans decide.</li>
+            <li>The broker serves <code>/api/deals</code> with <code>web.add_get</code> (lesson 6).</li>
+        </ul>
+    </div>
+
+    <LiveCodeRunner
+        filename="market.py"
+        code={exampleCode}
+        runCommand="uv run market.py"
+        agents={[
+    {
+        "id": "broker",
+        "label": "broker@localhost",
+        "icon": "shop",
+        "color": "#2f6bff"
+    },
+    {
+        "id": "seller",
+        "label": "seller · buyer",
+        "icon": "stars",
+        "color": "#8b5cf6"
+    }
+]}
+        trace={exampleTrace}
+    />
+
+    <div class="ln-prose">
+        <p>
+            Three styles of agent in one system, and none of them needs to know how the others think: they only
+            exchange messages. The model of the seller is played by a <code>ScriptedProvider</code>; change it for an
+            <code>LLMProvider</code> and the rest stays the same.
+        </p>
+
+        <h2>Look inside it</h2>
+        <pre class="ln-code">{webSnippet}</pre>
+        <p>
+            Your page and the pages of SPADE live side by side: <code>/api/deals</code> is the broker's, and the
+            token protects only <code>/spade</code>. When the buyer does not buy, the <strong>BDI inspector</strong>
+            shows its beliefs and which plan it chose; when a price is wrong, the <strong>LLM inspector</strong>
+            shows what the model saw and what the tool returned. To see the whole process in one page:
+        </p>
+        <pre class="ln-code">{processSnippet}</pre>
+
+        <h2>Follow a request end to end</h2>
+        <pre class="ln-code">{traceSnippet}</pre>
+        <p>
+            With OpenTelemetry, the question of the broker, the model calls and the tool of the seller, and the
+            reasoning of the buyer are spans of one trace. That is how you find out where the time goes, or where a
+            wrong price came from, in a system of many agents.
+        </p>
+
+        <h2>Make it yours</h2>
+        <ul>
+            <li>Several sellers, found in the <strong>directory</strong> by skill, and the broker asks them all.</li>
+            <li>The buyer negotiates with a <strong>FIPA</strong> conversation instead of accepting the first price.</li>
+            <li>A <strong>human approval</strong> (<code>requires_approval</code>) for the large purchases.</li>
+            <li>A <strong>conversation store</strong>, so the seller remembers its customers after a restart.</li>
+            <li>A plugin (lesson 8) that adds a "market" page to the web interface of every agent.</li>
+        </ul>
+
+        <div class="ln-callout">
+            <i class="bi bi-lightbulb"></i>
+            <p>
+                <strong>Key idea</strong>
+                One system, three ways of thinking: LLM, BDI and plain Python agents work together through messages, and SPADE lets you see inside each of them.
+            </p>
+        </div>
+
+        <div class="ln-callout" style="--c: #f59e0b">
+            <i class="bi bi-exclamation-triangle"></i>
+            <p>
+                <strong>Watch out</strong>
+                <code>set_belief("price", product, P)</code> replaces the previous <code>price</code> belief: the buyer remembers only the last price. To remember all of them, keep them elsewhere (as the broker does) or use a belief name per product.
+            </p>
+        </div>
+    </div>
+
+    <Challenges slug={slug} items={challenges} />
+</LearnLayout>
+
+<style is:global>
+    .l47-barrier {
+        fill: none;
+        stroke: #2f6bff;
+        stroke-width: 2;
+        stroke-dasharray: 10 6;
+        opacity: 0.6;
+    }
+</style>

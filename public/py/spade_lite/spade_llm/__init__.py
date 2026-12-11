@@ -6,14 +6,16 @@ guardrails, context management) so that course code runs unchanged with
 does not call a language model. It answers with a small, deterministic,
 rule-based *simulated model* (see ``_toy_model.py``).
 
-It follows SPADE-LLM 0.4.0. MCP servers and the vector store are simulated
-(see mcp.py and rag.py). Not implemented: workflows, handoffs, the directory,
-CoordinatorAgent, hooks, persistence, streaming, structured output and anything
+It follows SPADE-LLM 0.5.0, including the llm.* events of the agent (agent.events),
+the usage of tokens (estimated: one per word) and the pending questions of tools. MCP servers and the vector store are simulated
+(see mcp.py and rag.py). Handoffs work, and the directory of agents is shared by the agents of the page.
+Not implemented: workflows, discovery_tools,
+CoordinatorAgent, hooks, persistence, streaming, the web interface, structured output and anything
 else that needs a network or a file system.
 """
 
 from .agent import LLMAgent
-from .behaviour import LLMBehaviour
+from .behaviour import LLMBehaviour, PendingInterrupt, Usage
 from .context import ContextManager
 from .guardrails import (
     CompositeGuardrail,
@@ -30,6 +32,7 @@ from . import rag
 from .agent import ChatAgent
 from .extras import AgentTool, HumanInTheLoopTool, RetrievalAgent, RetrievalBehaviour, RetrievalTool
 from .providers import LLMProvider, ScriptedProvider, tool_call
+from .multiagent import AgentCard, Handoff, HandoffTool
 from .routing import RoutingFunction, RoutingResponse
 from .tools import FunctionTool, Interrupt, LLMTool, ToolContext, tool
 
@@ -38,11 +41,11 @@ __version__ = "lite"
 
 _NOT_HERE = {
     "CoordinatorAgent", "LLMGuardrail", "AgentInteractionMemory", "AgentMemoryTool",
-    "HandoffTool", "Handoff", "AgentCard", "AgentDirectory", "discovery_tools",
+    "AgentDirectory", "discovery_tools",
     "Workflow", "WorkflowAgent", "AgentStep", "FunctionStep", "HumanStep", "Sequential",
     "Parallel", "Loop", "Route", "AgentHooks", "CallbackContext", "ModelRequest",
     "ConversationStore", "InMemoryConversationStore", "SQLiteConversationStore",
-    "RedisConversationStore", "Usage", "LangChainToolAdapter", "ReadyForStructuredOutputTool",
+    "RedisConversationStore", "LangChainToolAdapter", "ReadyForStructuredOutputTool",
 }
 
 

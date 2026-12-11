@@ -1,0 +1,252 @@
+---
+import LearnLayout from '../../../layouts/LearnLayout.astro';
+import StepPlayer from '../../../components/learn/StepPlayer.astro';
+import Challenges from '../../../components/learn/Challenges.astro';
+import type { Challenge } from '../../../components/learn/Challenges.astro';
+import LiveCodeRunner from '../../../components/LiveCodeRunner.astro';
+import type { TraceStep } from '../../../components/LiveCodeRunner.astro';
+
+const slug = 'writing-a-plugin';
+
+const captions: string[] = [
+    "SPADE-BDI and SPADE-LLM are plugins: packages that add to SPADE without changing it. Yours can do the same.",
+    "<strong>New behaviours.</strong> Inherit from a behaviour and change its control flow with <code>_run()</code> and <code>_done()</code>; leave <code>run()</code> to your users.",
+    "<strong>Mixins.</strong> A class that adds features to an agent. Its hooks run before and after the agent connects, and always call <code>super()</code>.",
+    "<strong>Visible.</strong> The plugin publishes its own events (<code>heartbeat.beat</code>) and adds its page and API to the web interface with a <code>WebExtension</code>."
+];
+
+const mixinSnippet = "class LoggingMixin:\n    async def _hook_plugin_before_connection(self, *args, **kwargs):\n        await super()._hook_plugin_before_connection(*args, **kwargs)\n        ...   # before connecting to the XMPP server\n\n    async def _hook_plugin_after_connection(self, *args, **kwargs):\n        await super()._hook_plugin_after_connection(*args, **kwargs)\n        ...   # connected, before setup()\n\n\nclass MyAgent(LoggingMixin, Agent):   # the mixins first, Agent the last\n    ...";
+
+const extensionSnippet = "from spade.web import WebExtension\nfrom spade.web.api import action, json_body, json_response\n\n\nclass CounterExtension(WebExtension):\n    def __init__(self):\n        super().__init__(\"counter\", \"Counter\", icon=\"activity\",\n                         static_path=Path(__file__).parent / \"static\", module=\"counter.js\")\n\n    def routes(self, router):\n        router.add_get(\"/spade/api/counter\", self.get)\n\n    async def get(self, request):\n        return json_response({\"value\": self.agent.counter})\n\n\nagent.web.add_extension(CounterExtension())   # before agent.web.start()";
+
+const moduleSnippet = "import { html, useResource } from \"spade/lib.js\";\nimport { Card, Stat } from \"spade/ui.js\";\n\nexport function Page() {                       // its page: /spade/ext/counter/\n  const counter = useResource(\"/spade/api/counter\", [\"counter\"]);   // reloaded on \"counter.*\" events\n  return counter.data && html`<${Card} title=\"Counter\"><${Stat} label=\"Value\" value=${counter.data.value} /><//>`;\n}\n\nexport function setup(spade) {                 // how its events look in the activity\n  spade.registerEventKind(\"counter.\", (e) => ({ icon: \"plus\", tone: \"teal\", text: `Counter: ${e.data.value}` }));\n}";
+
+const hookSnippet = "from spade.container import Container\n\n\nclass Audit:\n    def on_send(self, msg, sender):          # before any message of the process is sent\n        msg.set_metadata(\"audited\", \"yes\")\n\n    def on_receive(self, msg, behaviour):    # when a behaviour receives one\n        ...\n\n\nContainer().add_message_hook(Audit())";
+
+const exampleCode = "import asyncio\n\nfrom aiohttp import ClientSession\n\nimport spade\nfrom spade.agent import Agent\nfrom spade.behaviour import OneShotBehaviour, PeriodicBehaviour\nfrom spade.web import WebExtension\nfrom spade.web.api import json_response\n\n\n# ---- the plugin: spade_heartbeat -------------------------------------------------\n\nclass HeartbeatExtension(WebExtension):\n    \"\"\"Its page in the web interface of the agent: here, just a JSON API.\"\"\"\n\n    def __init__(self):\n        super().__init__(\"heartbeat\", \"Heartbeat\", icon=\"activity\")\n\n    def routes(self, router):\n        router.add_get(\"/spade/api/heartbeat\", self.get)\n\n    async def get(self, request):\n        return json_response({\"beats\": self.agent.beats})\n\n\nclass HeartbeatMixin:\n    \"\"\"Agents that beat every 0.2 s, publish it on their event bus and show it on the web.\"\"\"\n\n    class Beat(PeriodicBehaviour):\n        async def run(self):\n            self.agent.beats += 1\n            self.agent.events.publish(\"heartbeat.beat\", beats=self.agent.beats)\n\n    async def _hook_plugin_after_connection(self, *args, **kwargs):\n        await super()._hook_plugin_after_connection(*args, **kwargs)   # the other mixins too\n        self.beats = 0\n        self.add_behaviour(self.Beat(period=0.2))\n        self.web.add_extension(HeartbeatExtension())\n\n\n# ---- an application that uses it ------------------------------------------------\n\nclass Sensor(HeartbeatMixin, Agent):          # the mixins first, Agent the last\n    class Work(OneShotBehaviour):\n        async def run(self):\n            print(\"sensor working\")\n\n    async def setup(self):\n        self.add_behaviour(self.Work())\n\n\nasync def main():\n    sensor = Sensor(\"sensor@localhost\", \"secret\")\n    await sensor.start()\n    sensor.web.start(hostname=\"localhost\", port=10000)\n\n    await asyncio.sleep(1.1)\n    async with ClientSession() as http:\n        async with http.get(\"http://localhost:10000/spade/api/heartbeat\") as answer:\n            print(\"GET /spade/api/heartbeat ->\", await answer.json())\n    beats = sensor.events.list(kinds=[\"heartbeat\"])\n    print(\"events:\", beats[0].kind, \"…\", len(beats), \"of them\")\n    await sensor.stop()\n\n\nif __name__ == \"__main__\":\n    spade.run(main(), embedded_xmpp_server=True)\n";
+
+const exampleTrace: TraceStep[] = [
+    {
+        "kind": "cmd",
+        "text": "uv run heartbeat.py"
+    },
+    {
+        "kind": "sys",
+        "text": "HeartbeatMixin: Beat added, extension 'heartbeat' added"
+    },
+    {
+        "kind": "print",
+        "text": "sensor working"
+    },
+    {
+        "kind": "info",
+        "text": "heartbeat.beat · beats=1 … beats=6"
+    },
+    {
+        "kind": "msg",
+        "dir": "in",
+        "text": "GET /spade/api/heartbeat"
+    },
+    {
+        "kind": "print",
+        "text": "GET /spade/api/heartbeat -> {'beats': 6}"
+    },
+    {
+        "kind": "print",
+        "text": "events: heartbeat.beat … 6 of them"
+    }
+];
+
+const challenges: Challenge[] = [
+    {
+        "type": "code",
+        "id": "repeat",
+        "prompt": "<code>RepeatBehaviour</code> should run <code>run()</code> exactly <code>times</code> times, but the greeter says hello four times. <strong>Fix the control flow of the behaviour</strong>, not the greeter.",
+        "filename": "repeat.py",
+        "command": "uv run repeat.py",
+        "starter": "import spade\nfrom spade.agent import Agent\nfrom spade.behaviour import CyclicBehaviour\n\n\nclass RepeatBehaviour(CyclicBehaviour):\n    \"\"\"A new kind of behaviour: its run() runs a given number of times.\"\"\"\n\n    def __init__(self, times):\n        super().__init__()\n        self.times = times\n        self.iteration = 0\n\n    async def _run(self):\n        await self.run()\n        self.iteration += 1\n\n    def _done(self):\n        return self.iteration > self.times\n\n\nclass Greeter(Agent):\n    class SayHello(RepeatBehaviour):\n        async def run(self):\n            print(f\"Hello #{self.iteration + 1}\")\n\n        async def on_end(self):\n            print(\"done\")\n            await self.agent.stop()\n\n    async def setup(self):\n        self.add_behaviour(self.SayHello(times=3))\n\n\nasync def main():\n    greeter = Greeter(\"greeter@localhost\", \"secret\")\n    await greeter.start()\n    await spade.wait_until_finished(greeter)\n\n\nif __name__ == \"__main__\":\n    spade.run(main(), embedded_xmpp_server=True)\n",
+        "solution": "import spade\nfrom spade.agent import Agent\nfrom spade.behaviour import CyclicBehaviour\n\n\nclass RepeatBehaviour(CyclicBehaviour):\n    \"\"\"A new kind of behaviour: its run() runs a given number of times.\"\"\"\n\n    def __init__(self, times):\n        super().__init__()\n        self.times = times\n        self.iteration = 0\n\n    async def _run(self):\n        await self.run()\n        self.iteration += 1\n\n    def _done(self):\n        return self.iteration >= self.times\n\n\nclass Greeter(Agent):\n    class SayHello(RepeatBehaviour):\n        async def run(self):\n            print(f\"Hello #{self.iteration + 1}\")\n\n        async def on_end(self):\n            print(\"done\")\n            await self.agent.stop()\n\n    async def setup(self):\n        self.add_behaviour(self.SayHello(times=3))\n\n\nasync def main():\n    greeter = Greeter(\"greeter@localhost\", \"secret\")\n    await greeter.start()\n    await spade.wait_until_finished(greeter)\n\n\nif __name__ == \"__main__\":\n    spade.run(main(), embedded_xmpp_server=True)\n",
+        "expected": [
+            "Hello #1",
+            "Hello #2",
+            "Hello #3",
+            "done"
+        ],
+        "hint": "_done() is asked after each iteration: after the third one, iteration is 3."
+    },
+    {
+        "type": "code",
+        "id": "order",
+        "prompt": "The robot uses the <code>LoggingMixin</code> plugin, but it never says that it is connecting. <strong>Make the hooks of the mixin run.</strong>",
+        "filename": "robot.py",
+        "command": "uv run robot.py",
+        "starter": "import spade\nfrom spade.agent import Agent\nfrom spade.behaviour import OneShotBehaviour\n\n\nclass LoggingMixin:\n    \"\"\"A plugin for agents: it says when the agent connects.\"\"\"\n\n    async def _hook_plugin_before_connection(self, *args, **kwargs):\n        await super()._hook_plugin_before_connection(*args, **kwargs)\n        print(f\"{self.name} is connecting...\")\n\n    async def _hook_plugin_after_connection(self, *args, **kwargs):\n        await super()._hook_plugin_after_connection(*args, **kwargs)\n        print(f\"{self.name} is connected\")\n\n\nclass Robot(Agent, LoggingMixin):\n    class Hello(OneShotBehaviour):\n        async def run(self):\n            print(\"robot: hello\")\n            await self.agent.stop()\n\n    async def setup(self):\n        self.add_behaviour(self.Hello())\n\n\nasync def main():\n    robot = Robot(\"robot@localhost\", \"secret\")\n    await robot.start()\n    await spade.wait_until_finished(robot)\n\n\nif __name__ == \"__main__\":\n    spade.run(main(), embedded_xmpp_server=True)\n",
+        "solution": "import spade\nfrom spade.agent import Agent\nfrom spade.behaviour import OneShotBehaviour\n\n\nclass LoggingMixin:\n    \"\"\"A plugin for agents: it says when the agent connects.\"\"\"\n\n    async def _hook_plugin_before_connection(self, *args, **kwargs):\n        await super()._hook_plugin_before_connection(*args, **kwargs)\n        print(f\"{self.name} is connecting...\")\n\n    async def _hook_plugin_after_connection(self, *args, **kwargs):\n        await super()._hook_plugin_after_connection(*args, **kwargs)\n        print(f\"{self.name} is connected\")\n\n\nclass Robot(LoggingMixin, Agent):\n    class Hello(OneShotBehaviour):\n        async def run(self):\n            print(\"robot: hello\")\n            await self.agent.stop()\n\n    async def setup(self):\n        self.add_behaviour(self.Hello())\n\n\nasync def main():\n    robot = Robot(\"robot@localhost\", \"secret\")\n    await robot.start()\n    await spade.wait_until_finished(robot)\n\n\nif __name__ == \"__main__\":\n    spade.run(main(), embedded_xmpp_server=True)\n",
+        "expected": [
+            "robot is connecting...",
+            "robot is connected",
+            "robot: hello"
+        ],
+        "checks": [
+            {
+                "pattern": "class\\s+Robot\\(\\s*LoggingMixin\\s*,\\s*Agent\\s*\\)",
+                "message": "put the mixin before Agent."
+            }
+        ],
+        "hint": "Python finds Agent's own (empty) hooks first when Agent comes first among the parents."
+    },
+    {
+        "type": "choice",
+        "id": "events",
+        "prompt": "Your plugin publishes <code>self.agent.events.publish(\"heartbeat.beat\", beats=n)</code>. Who can see these events without any more code?",
+        "options": [
+            "Nobody: the plugin has to send them by message.",
+            "Only the page of its own <code>WebExtension</code>.",
+            "The activity of the web interface, <code>agent.events.list()</code> and <code>subscribe()</code>, the view of the whole process and, if asked for, OpenTelemetry.",
+            "Only OpenTelemetry."
+        ],
+        "answer": 2,
+        "explain": "The event bus is the single source for everything that looks inside the agent. A <code>setup(spade)</code> in the module of the extension only changes how they look (<code>registerEventKind</code>); OpenTelemetry turns them into spans with <code>instrument(events=[\"heartbeat\"])</code>.",
+        "hint": "Think of the first lesson of this course."
+    }
+];
+---
+
+<LearnLayout
+    slug={slug}
+    course="advanced"
+    description="Write a SPADE plugin: new kinds of behaviour with _run and _done, agent mixins with connection hooks, your own events on the event bus, a WebExtension for the web interface, and message hooks of the container."
+>
+    <StepPlayer captions={captions}>
+        <svg class="ln-scene" viewBox="0 0 640 250" role="img" aria-label="Animation: a plugin adds a mixin to an agent, publishes its own events and adds a page to the web interface.">
+
+            <g class="ln-sc-agent" transform="translate(320 130)"><circle r="30" /><text class="ln-sc-glyph" y="11">♠</text><text class="ln-sc-label" y="52">Sensor</text></g>
+            <g class="ln-sv ln-s1">
+                <rect class="ln-sc-box" x="70" y="60" width="150" height="40" rx="8" /><text class="ln-sc-note" x="145" y="85">spade_bdi</text>
+                <rect class="ln-sc-box" x="420" y="60" width="150" height="40" rx="8" /><text class="ln-sc-note" x="495" y="85">spade_llm</text>
+                <rect class="ln-sc-box" x="245" y="20" width="150" height="40" rx="8" /><text class="ln-sc-note" x="320" y="45">your plugin</text>
+            </g>
+            <g class="ln-sv ln-s2">
+                <rect class="ln-sc-box" x="40" y="60" width="200" height="60" rx="8" />
+                <text class="ln-sc-note" x="140" y="85">RepeatBehaviour</text>
+                <text class="ln-sc-note" x="140" y="105">_run() · _done()</text>
+                <text class="ln-sc-note" x="140" y="160">run() · on_start() · on_end()</text>
+                <text class="ln-sc-note" x="140" y="180">are for your users</text>
+            </g>
+            <g class="ln-sv ln-s3">
+                <text class="l36-mro" x="320" y="40">class Sensor(HeartbeatMixin, Agent)</text>
+                <text class="ln-sc-note" x="130" y="120">before connection</text>
+                <text class="ln-sc-note" x="510" y="120">after connection</text>
+                <text class="ln-sc-note" x="320" y="215">→ setup() → behaviours</text>
+            </g>
+            <g class="ln-sv ln-s4">
+                <text class="ln-sc-note" x="130" y="110">heartbeat.beat</text>
+                <text class="ln-sc-note" x="130" y="130">on agent.events</text>
+                <rect class="ln-sc-box" x="430" y="90" width="180" height="60" rx="8" />
+                <text class="ln-sc-note" x="520" y="115">/spade/ext/heartbeat/</text>
+                <text class="ln-sc-note" x="520" y="135">/spade/api/heartbeat</text>
+            </g>
+        </svg>
+    </StepPlayer>
+
+    <div class="ln-prose">
+        <p>
+            A plugin is a Python package, <code>spade-something</code> imported as <code>spade_something</code>,
+            that adds to SPADE without changing it. There are three ways, which a plugin can combine:
+            <strong>new kinds of behaviour</strong>, <strong>mixins</strong> for agents or behaviours, and plain
+            <strong>libraries</strong> that your behaviours call.
+        </p>
+
+        <h2>New behaviours</h2>
+        <p>
+            Inherit from <code>CyclicBehaviour</code> (or <code>PeriodicBehaviour</code>, or the base
+            <code>Behaviour</code>) and override the two methods of its control flow: <code>_run()</code>, one
+            iteration, and <code>_done()</code>, whether it has finished. <code>run()</code>,
+            <code>on_start()</code> and <code>on_end()</code> belong to the users of your behaviour: do not override
+            them. That is how SPADE-BDI's reasoning cycle is built.
+        </p>
+
+        <h2>Mixins and their hooks</h2>
+        <pre class="ln-code">{mixinSnippet}</pre>
+        <p>
+            Python looks for methods from left to right, so the mixins go first and <code>Agent</code> (or the
+            behaviour) last. Each hook calls <code>super()</code>, so every mixin of the agent runs, not just the
+            first one.
+        </p>
+    </div>
+
+    <LiveCodeRunner
+        filename="heartbeat.py"
+        code={exampleCode}
+        runCommand="uv run heartbeat.py"
+        agents={[
+    {
+        "id": "sensor",
+        "label": "sensor@localhost",
+        "icon": "cpu",
+        "color": "#10b981"
+    },
+    {
+        "id": "web",
+        "label": "the web interface",
+        "icon": "window",
+        "color": "#2f6bff"
+    }
+]}
+        trace={exampleTrace}
+    />
+
+    <div class="ln-prose">
+        <p>
+            The application only wrote <code>class Sensor(HeartbeatMixin, Agent)</code>. The mixin did the rest
+            once the agent was connected: a behaviour of its own, its events on the bus (which the web interface,
+            <code>agent.events.subscribe()</code> and OpenTelemetry all see, with no more work), and an extension
+            of the web interface.
+        </p>
+
+        <h2>A page in the web interface</h2>
+        <pre class="ln-code">{extensionSnippet}</pre>
+        <p>
+            Every page of the agent imports the JavaScript module of each extension. It uses the interface of
+            SPADE (Preact components, no build step): it exports <code>Page</code>, its own page, and
+            <code>setup(spade)</code>, to describe its events and add cards and panels to the pages of SPADE. The
+            inspectors of SPADE-BDI and SPADE-LLM are made this way.
+        </p>
+        <pre class="ln-code">{moduleSnippet}</pre>
+
+        <h2>Every message of the process</h2>
+        <pre class="ln-code">{hookSnippet}</pre>
+        <p>
+            A message hook sees every message of the agents of the process. It is how
+            <code>spade.otel</code> adds the trace context to the metadata. A hook must be quick, and its errors are
+            logged without breaking the messages.
+        </p>
+
+        <div class="ln-callout">
+            <i class="bi bi-lightbulb"></i>
+            <p>
+                <strong>Key idea</strong>
+                Plugins extend SPADE from outside: a behaviour with its own flow, a mixin with its hooks, events on the bus and a page in the web interface. The core does not change.
+            </p>
+        </div>
+
+        <div class="ln-callout" style="--c: #f59e0b">
+            <i class="bi bi-exclamation-triangle"></i>
+            <p>
+                <strong>Watch out</strong>
+                A hook that forgets <code>super()</code> silently switches off every mixin after it, and a mixin written after <code>Agent</code> is never called at all. Neither raises an error.
+            </p>
+        </div>
+    </div>
+
+    <Challenges slug={slug} items={challenges} />
+</LearnLayout>
+
+<style is:global>
+    .ln-scene text.l36-mro {
+        font-family: var(--bs-font-monospace, monospace);
+        font-size: 14px;
+        text-anchor: middle;
+        fill: var(--ln-text);
+    }
+</style>

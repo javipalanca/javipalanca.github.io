@@ -2,8 +2,14 @@ import asyncio
 
 from . import _runtime
 from .behaviour import FSMBehaviour
+from .container import Container
+from .web import WebApp
+from .events import EventBus, EventKind, behaviour_ref
 from .jid import JID
 from .presence import PresenceManager
+
+
+CONNECT_DELAY = 0.05  # seconds
 
 
 class DisconnectedException(Exception):
@@ -23,6 +29,9 @@ class Agent:
         self.behaviours = []
         self.presence = None
         self._values = {}
+        self.events = EventBus()
+        self.web = WebApp(self)
+        self.waiting_at_barrier = False  # start_agents(barrier=True): not begun yet
         self._alive = False
         self._stopped = asyncio.Event()
         self._stopped.set()
@@ -31,13 +40,19 @@ class Agent:
     def name(self):
         return self.jid.local
 
-    async def start(self, auto_register=True, timeout=10):
-        """Connect the agent, run setup() and start its behaviours."""
+    async def start(self, auto_register=True, timeout=10, barrier=None):
+        """Connect the agent, run setup() and start its behaviours.
+
+        With a barrier, its behaviours begin when every agent of the barrier has started.
+        """
         if self._alive:
             return
         rt = _runtime.runtime
         await self._hook_plugin_before_connection()
+        # connecting to a server takes a moment: until then, messages to it are lost
+        await asyncio.sleep(CONNECT_DELAY)
         rt.online[self.jid.bare] = self
+        Container()._notify(self, True)
         if self not in rt.agents:
             rt.agents.append(self)
         self.presence = PresenceManager(agent=self, approve_all=False)
@@ -45,6 +60,15 @@ class Agent:
         await self.setup()
         self._alive = True
         self._stopped.clear()
+        self.events.publish(EventKind.AGENT_STARTED, jid=str(self.jid))
+        if barrier is not None:
+            barrier._join(self)
+        elif not self.waiting_at_barrier:
+            self._begin()
+
+    def _begin(self):
+        """Start the behaviours that have not started yet."""
+        self.waiting_at_barrier = False
         for behaviour in self.behaviours:
             if not behaviour._started:
                 behaviour._start()
@@ -81,6 +105,8 @@ class Agent:
                 await asyncio.wait(pending, timeout=1.0)
         self._alive = False
         _runtime.runtime.online.pop(self.jid.bare, None)
+        Container()._notify(self, False)
+        self.events.publish(EventKind.AGENT_STOPPED, jid=str(self.jid))
         self._stopped.set()
 
     async def __aenter__(self):
@@ -103,8 +129,10 @@ class Agent:
             raise ValueError("The message has no receiver: set its 'to' field")
         if not msg.sender:
             msg.sender = str(self.jid)
+        Container()._hook_send(msg, self)
         await asyncio.sleep(0)
         _runtime.deliver(msg)
+        self.events.publish(EventKind.MESSAGE_SENT, message=msg, behaviour=None)
 
     def is_alive(self):
         return self._alive
@@ -116,7 +144,8 @@ class Agent:
                 state.set_agent(self)
         behaviour.set_template(template)
         self.behaviours.append(behaviour)
-        if self._alive:
+        self.events.behaviour_event(EventKind.BEHAVIOUR_ADDED, behaviour)
+        if self._alive and not self.waiting_at_barrier:
             behaviour._start()
 
     def remove_behaviour(self, behaviour):
@@ -124,6 +153,7 @@ class Agent:
             raise ValueError("This behaviour is not registered")
         self.behaviours.remove(behaviour)
         behaviour.kill()
+        self.events.behaviour_event(EventKind.BEHAVIOUR_REMOVED, behaviour)
 
     def has_behaviour(self, behaviour):
         return behaviour in self.behaviours
@@ -136,6 +166,12 @@ class Agent:
         return self._values.get(name)
 
     def _dispatch(self, message):
+        matched = []
         for behaviour in self.behaviours:
             if not behaviour.is_done() and behaviour.match(message):
                 behaviour.enqueue(message._copy())
+                matched.append(behaviour_ref(behaviour))
+        if matched:
+            self.events.publish(EventKind.MESSAGE_RECEIVED, message=message, behaviours=matched)
+        else:
+            self.events.publish(EventKind.MESSAGE_UNMATCHED, message=message, behaviours=[])

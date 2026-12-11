@@ -1,0 +1,236 @@
+---
+import LearnLayout from '../../../layouts/LearnLayout.astro';
+import StepPlayer from '../../../components/learn/StepPlayer.astro';
+import Challenges from '../../../components/learn/Challenges.astro';
+import type { Challenge } from '../../../components/learn/Challenges.astro';
+import LiveCodeRunner from '../../../components/LiveCodeRunner.astro';
+import type { TraceStep } from '../../../components/LiveCodeRunner.astro';
+
+const slug = 'mcp-and-a2a';
+
+const captions: string[] = [
+    "SPADE agents talk XMPP. Claude Desktop, an IDE or an agent of another framework do not.",
+    "<strong>The gateway.</strong> A <code>GatewayAgent</code> has an XMPP account: a request becomes a message to an agent, and the reply is the answer.",
+    "<strong>MCP server.</strong> Each agent becomes a tool <code>ask_&lt;agent&gt;</code>, for Claude Desktop, IDEs and any MCP client.",
+    "<strong>A2A.</strong> Agents of other frameworks ask yours with the Agent2Agent protocol, and yours ask them, as a tool or as one more agent."
+];
+
+const cliSnippet = "spade-llm mcp-serve --jid gateway@localhost --password secret \\\n    --agent \"researcher@localhost=Answers questions about technology\" --directory";
+
+const desktopSnippet = "{\n  \"mcpServers\": {\n    \"spade\": {\n      \"command\": \"spade-llm\",\n      \"args\": [\"mcp-serve\", \"--jid\", \"gateway@localhost\", \"--directory\"],\n      \"env\": {\"SPADE_LLM_GATEWAY_PASSWORD\": \"secret\"}\n    }\n  }\n}";
+
+const a2aServerSnippet = "from spade_llm.protocols.a2a import A2AServer     # pip install \"spade_llm[a2a]\"\n\nserver = A2AServer(gateway, \"planner@localhost\", port=9999)\nawait server.start()       # card at /.well-known/agent-card.json, JSON-RPC at /";
+
+const a2aClientSnippet = "from spade_llm.protocols.a2a import A2AAgentTool, A2AProxyAgent\n\nplanner = await A2AAgentTool.from_url(\"http://localhost:9999/\")        # a remote agent as a tool\nassistant = LLMAgent(\"assistant@localhost\", \"secret\", provider=provider, tools=[planner])\n\nproxy = A2AProxyAgent(\"planner@localhost\", \"secret\",                  # or as one more XMPP agent\n                      url=\"http://localhost:9999/\", directory=True)";
+
+const exampleCode = "import spade\nfrom spade_llm import LLMAgent, ScriptedProvider\nfrom spade_llm.protocols import GatewayAgent, create_mcp_server\n\n\nasync def main():\n    researcher = LLMAgent(\n        \"researcher@localhost\", \"secret\",\n        provider=ScriptedProvider([\n            \"XMPP is the open messaging protocol of SPADE agents.\",\n            lambda messages, tools: f\"Questions in this conversation: {sum(m['role'] == 'user' for m in messages)}\",\n        ]),\n        description=\"Answers questions about technology\", skills=[\"research\"],\n    )\n    gateway = GatewayAgent(\"gateway@localhost\", \"secret\", timeout=30)\n    await spade.start_agents([researcher, gateway], barrier=True)\n\n    # Any client that does not speak XMPP: a request is a message, the reply is the answer\n    print(await gateway.ask(\"researcher@localhost\", \"What is XMPP?\", conversation_id=\"c1\"))\n    print(await gateway.ask(\"researcher@localhost\", \"How many questions?\", conversation_id=\"c1\"))\n\n    # The same agents, as the tools of an MCP server (Claude Desktop, IDEs...)\n    server = create_mcp_server(gateway, [researcher.card()])\n    for tool in await server.list_tools():\n        print(f\"MCP tool {tool.name}: {tool.description}\")\n\n    await gateway.stop()\n    await researcher.stop()\n\n\nif __name__ == \"__main__\":\n    spade.run(main(), embedded_xmpp_server=True)\n";
+
+const exampleTrace: TraceStep[] = [
+    {
+        "kind": "cmd",
+        "text": "uv run gateway.py"
+    },
+    {
+        "kind": "msg",
+        "dir": "out",
+        "text": "llm · What is XMPP?"
+    },
+    {
+        "kind": "msg",
+        "dir": "in",
+        "text": "llm · XMPP is the open messaging protocol of SPADE agents."
+    },
+    {
+        "kind": "print",
+        "text": "XMPP is the open messaging protocol of SPADE agents."
+    },
+    {
+        "kind": "msg",
+        "dir": "out",
+        "text": "llm · How many questions?"
+    },
+    {
+        "kind": "msg",
+        "dir": "in",
+        "text": "llm · Questions in this conversation: 2"
+    },
+    {
+        "kind": "print",
+        "text": "Questions in this conversation: 2"
+    },
+    {
+        "kind": "print",
+        "text": "MCP tool ask_researcher: Answers questions about technology (Ask the agent researcher@localhost and get its answer.) Skills: research."
+    }
+];
+
+const challenges: Challenge[] = [
+    {
+        "type": "code",
+        "id": "context",
+        "prompt": "A client asks the researcher two questions through the gateway, but the researcher treats them as two conversations. <strong>Make both questions one conversation.</strong>",
+        "filename": "gateway.py",
+        "command": "uv run gateway.py",
+        "starter": "import spade\nfrom spade_llm import LLMAgent, ScriptedProvider\nfrom spade_llm.protocols import GatewayAgent, create_mcp_server\n\n\nasync def main():\n    researcher = LLMAgent(\n        \"researcher@localhost\", \"secret\",\n        provider=ScriptedProvider([\n            \"XMPP is the open messaging protocol of SPADE agents.\",\n            lambda messages, tools: f\"Questions in this conversation: {sum(m['role'] == 'user' for m in messages)}\",\n        ]),\n        description=\"Answers questions about technology\", skills=[\"research\"],\n    )\n    gateway = GatewayAgent(\"gateway@localhost\", \"secret\", timeout=30)\n    await spade.start_agents([researcher, gateway], barrier=True)\n\n    # TODO: the researcher should know that both questions are one conversation\n    print(await gateway.ask(\"researcher@localhost\", \"What is XMPP?\"))\n    print(await gateway.ask(\"researcher@localhost\", \"How many questions?\"))\n\n    await gateway.stop()\n    await researcher.stop()\n\n\nif __name__ == \"__main__\":\n    spade.run(main(), embedded_xmpp_server=True)\n",
+        "solution": "import spade\nfrom spade_llm import LLMAgent, ScriptedProvider\nfrom spade_llm.protocols import GatewayAgent, create_mcp_server\n\n\nasync def main():\n    researcher = LLMAgent(\n        \"researcher@localhost\", \"secret\",\n        provider=ScriptedProvider([\n            \"XMPP is the open messaging protocol of SPADE agents.\",\n            lambda messages, tools: f\"Questions in this conversation: {sum(m['role'] == 'user' for m in messages)}\",\n        ]),\n        description=\"Answers questions about technology\", skills=[\"research\"],\n    )\n    gateway = GatewayAgent(\"gateway@localhost\", \"secret\", timeout=30)\n    await spade.start_agents([researcher, gateway], barrier=True)\n\n    print(await gateway.ask(\"researcher@localhost\", \"What is XMPP?\", conversation_id=\"chat\"))\n    print(await gateway.ask(\"researcher@localhost\", \"How many questions?\", conversation_id=\"chat\"))\n\n    await gateway.stop()\n    await researcher.stop()\n\n\nif __name__ == \"__main__\":\n    spade.run(main(), embedded_xmpp_server=True)\n",
+        "expected": [
+            "XMPP is the open messaging protocol of SPADE agents.",
+            "Questions in this conversation: 2"
+        ],
+        "checks": [
+            {
+                "pattern": "conversation_id\\s*=",
+                "message": "give both requests the same conversation_id."
+            }
+        ],
+        "hint": "<code>gateway.ask(jid, text, conversation_id=\"chat\")</code>, the same id in both."
+    },
+    {
+        "type": "choice",
+        "id": "direction",
+        "prompt": "You want Claude Desktop to use your SPADE translator agent. Which one do you need?",
+        "options": [
+            "<code>LLMAgent(..., mcp_servers=[...])</code> in the translator.",
+            "<code>spade-llm mcp-serve --agent translator@localhost</code>: a gateway with an MCP server.",
+            "<code>A2AAgentTool.from_url(...)</code> in Claude Desktop.",
+            "Nothing: Claude Desktop speaks XMPP."
+        ],
+        "answer": 1,
+        "explain": "<code>mcp_servers=</code> is the other direction: your agent uses the tools of an MCP server. To be a tool of an MCP client, your agent is served by <code>mcp-serve</code> (or <code>create_mcp_server</code>).",
+        "hint": "Who is the client and who is the server?"
+    },
+    {
+        "type": "choice",
+        "id": "a2a-context",
+        "prompt": "An agent of another framework sends two A2A messages with the same <code>contextId</code> to your agent, served with <code>A2AServer</code>. What does your agent see?",
+        "options": [
+            "Two unrelated conversations.",
+            "One conversation: both messages share a thread, so it remembers the first.",
+            "Only the second message.",
+            "An error: A2A has no conversations."
+        ],
+        "answer": 1,
+        "explain": "An A2A context is one conversation with the agent: its messages share an XMPP thread, like the requests of one <code>conversation_id</code> to the gateway.",
+        "hint": "It is the same idea as the conversation_id of the gateway."
+    }
+];
+---
+
+<LearnLayout
+    slug={slug}
+    course="advanced"
+    description="Connect SPADE agents with the rest of the agent ecosystem: the GatewayAgent, your agents as the tools of an MCP server (Claude Desktop, IDEs), and the A2A protocol to talk with agents of other frameworks, in both directions."
+>
+    <StepPlayer captions={captions}>
+        <svg class="ln-scene" viewBox="0 0 640 250" role="img" aria-label="Animation: clients that do not speak XMPP reach SPADE agents through a gateway agent, as an MCP server or with the A2A protocol.">
+
+            <g class="ln-sc-agent" transform="translate(500 70)" style="--c:#8b5cf6"><circle r="26" /><text class="ln-sc-glyph" y="10">✦</text><text class="ln-sc-label" y="46">researcher</text></g>
+            <g class="ln-sc-agent" transform="translate(580 180)" style="--c:#8b5cf6"><circle r="26" /><text class="ln-sc-glyph" y="10">✦</text><text class="ln-sc-label" y="46">writer</text></g>
+            <rect class="l46-xmpp" x="410" y="20" width="220" height="225" rx="14" /><text class="ln-sc-note" x="520" y="238">XMPP</text>
+            <g class="ln-sv ln-s1"><rect class="ln-sc-box" x="20" y="60" width="150" height="40" rx="8" /><text class="ln-sc-note" x="95" y="85">Claude Desktop</text><rect class="ln-sc-box" x="20" y="150" width="150" height="40" rx="8" /><text class="ln-sc-note" x="95" y="175">ADK · LangGraph</text><text class="ln-sc-label" x="290" y="130">?</text></g>
+            <g class="ln-sv ln-s2 ln-s3 ln-s4"><g class="ln-sc-agent" transform="translate(330 125)" style="--c:#2f6bff"><circle r="26" /><text class="ln-sc-glyph" y="9">⇄</text><text class="ln-sc-label" y="46">gateway</text></g><path class="ln-sc-link" d="M 356 115 L 474 78" /></g>
+            <g class="ln-sv ln-s3"><rect class="ln-sc-box" x="20" y="60" width="150" height="40" rx="8" /><text class="ln-sc-note" x="95" y="85">MCP client</text><path class="ln-sc-link" d="M 170 80 L 304 118" /><text class="ln-sc-note" x="220" y="70">ask_researcher</text></g>
+            <g class="ln-sv ln-s4"><rect class="ln-sc-box" x="20" y="150" width="150" height="40" rx="8" /><text class="ln-sc-note" x="95" y="175">A2A agent</text><path class="ln-sc-link" d="M 170 170 L 304 132" /><text class="ln-sc-note" x="220" y="200">contextId = thread</text></g>
+        </svg>
+    </StepPlayer>
+
+    <div class="ln-prose">
+        <p>
+            The first course used MCP in one direction: an agent used the tools of an <em>external</em> MCP server
+            (<code>mcp_servers=</code>). SPADE-LLM also works the other way round: your agents can <em>be</em> the
+            tools of an MCP server, and they can talk with agents of other frameworks through A2A, the Agent2Agent
+            protocol.
+        </p>
+
+        <h2>The gateway agent</h2>
+        <p>
+            Clients that do not speak XMPP reach your agents through a <code>GatewayAgent</code>: a SPADE agent with
+            an XMPP account of its own. <code>await gateway.ask(jid, text, conversation_id=...)</code> sends a
+            message and returns the reply (or <code>None</code> if it does not arrive in time). The requests of one
+            <code>conversation_id</code> to the same agent share a thread, so the agent keeps the context. The
+            agents need no change: for them, the gateway is one more agent.
+        </p>
+    </div>
+
+    <LiveCodeRunner
+        filename="gateway.py"
+        code={exampleCode}
+        runCommand="uv run gateway.py"
+        agents={[
+    {
+        "id": "gateway",
+        "label": "gateway@localhost",
+        "icon": "plug",
+        "color": "#2f6bff"
+    },
+    {
+        "id": "researcher",
+        "label": "researcher@localhost",
+        "icon": "stars",
+        "color": "#8b5cf6"
+    }
+]}
+        trace={exampleTrace}
+    />
+
+    <div class="ln-prose">
+        <p>
+            The researcher counted two questions: both requests had the same <code>conversation_id</code>, so they
+            were one conversation for it. The MCP server built from its card has one tool,
+            <code>ask_researcher(message, conversation_id)</code>, whose description comes from the card.
+        </p>
+
+        <h2>Your agents in Claude Desktop</h2>
+        <pre class="ln-code">{cliSnippet}</pre>
+        <p>
+            <code>spade-llm mcp-serve</code> runs a gateway and the MCP server, with stdio (the client starts the
+            process) or Streamable HTTP (<code>--transport http</code>). With <code>--directory</code> it adds
+            <code>find_agents</code> and <code>ask_agent</code>, so the client finds the agents of the directory
+            itself. In the configuration of Claude Desktop:
+        </p>
+        <pre class="ln-code">{desktopSnippet}</pre>
+
+        <h2>A2A: agents of other frameworks</h2>
+        <pre class="ln-code">{a2aServerSnippet}</pre>
+        <p>
+            <code>A2AServer</code> serves one of your agents with the A2A protocol: its A2A card is made from its
+            card in the directory, and an A2A <code>contextId</code> is one conversation (one thread). In the other
+            direction, a remote A2A agent can be a tool of an <code>LLMAgent</code>, or a SPADE agent of its own
+            that the rest of the system uses like any other (with an <code>AgentTool</code>, in a handoff, from the
+            directory):
+        </p>
+        <pre class="ln-code">{a2aClientSnippet}</pre>
+        <p>
+            The A2A bridge sends text only, without streaming, for now. It needs the extra
+            <code>spade_llm[a2a]</code>, so it does not run in this page.
+        </p>
+
+        <div class="ln-callout">
+            <i class="bi bi-lightbulb"></i>
+            <p>
+                <strong>Key idea</strong>
+                A <code>GatewayAgent</code> turns any request into a message to an agent: MCP and A2A clients use your agents without knowing about XMPP.
+            </p>
+        </div>
+
+        <div class="ln-callout" style="--c: #f59e0b">
+            <i class="bi bi-exclamation-triangle"></i>
+            <p>
+                <strong>Watch out</strong>
+                Each request without a <code>conversation_id</code> (or a new A2A context) is a new conversation: the agent does not remember the previous ones.
+            </p>
+        </div>
+    </div>
+
+    <Challenges slug={slug} items={challenges} />
+</LearnLayout>
+
+<style is:global>
+    .l46-xmpp {
+        fill: none;
+        stroke: #8b5cf6;
+        stroke-width: 2;
+        stroke-dasharray: 8 6;
+        opacity: 0.6;
+    }
+</style>

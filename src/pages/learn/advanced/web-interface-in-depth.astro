@@ -1,0 +1,312 @@
+---
+import LearnLayout from '../../../layouts/LearnLayout.astro';
+import StepPlayer from '../../../components/learn/StepPlayer.astro';
+import Challenges from '../../../components/learn/Challenges.astro';
+import type { Challenge } from '../../../components/learn/Challenges.astro';
+import LiveCodeRunner from '../../../components/LiveCodeRunner.astro';
+import type { TraceStep } from '../../../components/LiveCodeRunner.astro';
+
+const slug = 'web-interface-in-depth';
+const out = (text: string): TraceStep => ({ kind: 'print', text });
+
+const captions = [
+    'One line starts a web server inside the agent: <code>agent.web.start(port=10000)</code>. It lives and dies with the agent.',
+    '<strong>Pages that update themselves.</strong> The dashboard, the behaviours (with FSM diagrams), the messages and conversations, presence and logs follow the event bus live.',
+    '<strong>A JSON API underneath.</strong> Every page is built on <code>/spade/api</code>: your scripts, tests and dashboards can use it too — even as a stream of events.',
+    '<strong>Locked with a token.</strong> With <code>token=</code> every request under <code>/spade</code> needs it; your own pages outside <code>/spade</code> stay public.',
+];
+
+const pages = [
+    { y: 46, label: 'Dashboard', path: '/spade' },
+    { y: 82, label: 'Behaviours · FSM', path: '/spade/behaviours/<id>/' },
+    { y: 118, label: 'Messages · Conversations', path: '/spade/messages/' },
+    { y: 154, label: 'Presence', path: '/spade/presence/' },
+    { y: 190, label: 'Logs', path: '/spade/logs/' },
+];
+
+const startSnippet = `await agent.start()
+agent.web.start(hostname="localhost", port=10000)   # or in setup()
+
+agent.web.start(port=10000, token=True)   # a random token, printed with the address
+await agent.web.stop()                    # stop only the web server`;
+
+const apiSnippet = `GET  /spade/api/agent                     the agent: presence, counters, behaviours…
+GET  /spade/api/events?kind=message&limit=20
+GET  /spade/api/events/stream?kind=message  Server-Sent Events, live
+GET  /spade/api/behaviours                 with template, status, FSM states…
+POST /spade/api/messages                   {"to": …, "body": …, "metadata": {…}}
+POST /spade/api/behaviours/<id>/kill
+POST /spade/api/presence                   {"available": true, "show": "dnd"}
+POST /spade/api/agent/stop`;
+
+const curlSnippet = `curl -H "Authorization: Bearer s3cret" http://localhost:10000/spade/api/agent
+curl -N -H "Authorization: Bearer s3cret" \\
+     "http://localhost:10000/spade/api/events/stream?kind=job"`;
+
+const menuSnippet = `agent.web.add_menu_entry("Orders", "/orders", "list")   # a link in the side menu`;
+
+const exampleCode = `import asyncio
+
+import spade
+from spade.agent import Agent
+from spade.behaviour import FSMBehaviour, State
+
+
+class Wait(State):
+    async def run(self):
+        await asyncio.sleep(1)
+        self.set_next_state("work")
+
+
+class Work(State):
+    async def run(self):
+        self.agent.jobs += 1
+        self.agent.events.publish("job.done", n=self.agent.jobs)
+        self.set_next_state("wait")
+
+
+class Worker(Agent):
+    async def setup(self):
+        self.jobs = 0
+        fsm = FSMBehaviour()
+        fsm.add_state("wait", Wait(), initial=True)
+        fsm.add_state("work", Work())
+        fsm.add_transition("wait", "work")
+        fsm.add_transition("work", "wait")
+        self.add_behaviour(fsm)
+
+
+async def main():
+    worker = Worker("worker@localhost", "secret")
+    await worker.start()
+    worker.web.start(port=10000, token="s3cret")
+    await spade.wait_until_finished(worker)   # stop it from the web interface
+
+
+if __name__ == "__main__":
+    spade.run(main(), embedded_xmpp_server=True)`;
+
+const exampleTrace: TraceStep[] = [
+    { kind: 'cmd', text: 'uv run worker.py' },
+    { kind: 'sys', text: 'web interface on http://localhost:10000/spade' },
+    { kind: 'cmd', text: 'curl localhost:10000/spade/api/agent' },
+    out('401 Unauthorized'),
+    { kind: 'cmd', text: 'curl -H "Authorization: Bearer s3cret" …/spade/api/agent' },
+    out('{"jid": "worker@localhost", "alive": true,'),
+    out(' "behaviours": {"total": 1, "running": 1}, …}'),
+    { kind: 'cmd', text: 'curl -N -H "Authorization: Bearer s3cret" …/events/stream?kind=job' },
+    out('data: {"id": 12, "kind": "job.done", "data": {"n": 1}, …}'),
+    out('data: {"id": 21, "kind": "job.done", "data": {"n": 2}, …}'),
+    { kind: 'sys', text: 'Stop agent, pressed in the web interface' },
+    out('Stopping agent from web interface.'),
+];
+
+const challenges: Challenge[] = [
+    {
+        type: 'choice',
+        id: 'lost-message',
+        prompt: 'A buyer says it sent an offer to your seller, but the seller never answered. Where in the seller\'s web interface do you check first whether the offer arrived and why nothing handled it?',
+        options: [
+            'In the <strong>presence</strong> page: a missing answer is always a presence problem.',
+            'In the <strong>messages</strong> page: each received message shows the behaviours that took it, or a warning when no behaviour matched; the <em>Conversations</em> tab draws the exchange.',
+            'In the <strong>logs</strong> page only: messages are not shown anywhere else.',
+            'Nowhere: the web interface only shows messages that some behaviour received.',
+        ],
+        answer: 1,
+        explain: 'The messages page is the trace of everything sent and received. An offer that arrived but matched no template is marked there (it is a <code>message.unmatched</code> event), and its detail shows its metadata, so you can compare it with the template on the behaviour page.',
+        hint: 'Think of the event the previous lesson used to find lost messages: which page shows it?',
+    },
+    {
+        type: 'choice',
+        id: 'token',
+        prompt: 'An agent serves its own page at <code>/</code> and starts its web interface with <code>agent.web.start(port=10000, token="s3cret")</code>. Which requests need the token?',
+        options: [
+            'All of them, including <code>/</code>.',
+            'Only the <code>POST</code> requests.',
+            'Every request under <code>/spade</code> — the pages, the JSON API and the extensions — while the application pages outside <code>/spade</code> stay public.',
+            'None: the token is only checked when the agent listens on <code>0.0.0.0</code>.',
+        ],
+        answer: 2,
+        explain: 'The token protects the introspection of the agent (<code>/spade</code>). Your own routes are your application\'s business; if one of them needs the token, check it with <code>agent.web.auth.allowed(request)</code>. Lesson 6 builds such an application.',
+        hint: 'Which part of the server is SPADE\'s, and which part is yours?',
+    },
+    {
+        type: 'choice',
+        id: 'stream',
+        prompt: 'You want a script on another machine to react, as it happens, to every <code>job.done</code> event of the worker. What does it use?',
+        options: [
+            '<code>GET /spade/api/events/stream?kind=job</code>: Server-Sent Events, one per event, that can resume after the last id it saw.',
+            'Polling <code>GET /spade/api/agent</code> every second and comparing the counters.',
+            'Reading the HTML of the dashboard.',
+            '<code>agent.events.subscribe()</code> from the other machine.',
+        ],
+        answer: 0,
+        explain: '<code>subscribe()</code> only works inside the agent\'s own process. From outside, the stream endpoint sends each event as it is published (filtered by kind, like <code>list()</code>), and <code>GET /spade/api/events?since=&lt;id&gt;</code> fills any gap.',
+        hint: 'The pages themselves are live without polling. What do they use?',
+    },
+];
+---
+
+<LearnLayout
+    slug={slug}
+    course="advanced"
+    description="The web interface of a SPADE agent in depth: its live pages, FSM diagrams and conversations, presence management, the JSON API with Server-Sent Events, the access token and menu entries."
+>
+    <StepPlayer captions={captions}>
+        <svg class="ln-scene" viewBox="0 0 640 250" role="img" aria-label="Animation: an agent serves live web pages built on a JSON API, protected by a token.">
+            <g class="ln-sc-agent" transform="translate(80 125)">
+                <circle r="30" /><text class="ln-sc-glyph" y="11">♠</text><text class="ln-sc-label" y="52">worker</text>
+            </g>
+
+            <g class="ln-sv ln-s1 ln-s2 ln-s3 ln-s4">
+                <line class="ln-sc-link" x1="112" y1="125" x2="160" y2="125" />
+                <rect class="ln-sc-box" x="160" y="22" width="210" height="206" rx="14" />
+                <text class="ln-sc-label" x="265" y="16">:10000</text>
+            </g>
+            <text class="ln-sc-note ln-sv ln-s1" x="265" y="128">agent.web.start(port=10000)</text>
+
+            <g class="ln-sv ln-s2 ln-s3 ln-s4">
+                {pages.map((p, i) => (
+                    <g class="l30-page" style={`--d:${i * 0.1}s`}>
+                        <rect x="172" y={p.y - 14} width="186" height="28" rx="8" />
+                        <text x="265" y={p.y + 4}>{p.label}</text>
+                    </g>
+                ))}
+            </g>
+
+            <g class="ln-sv ln-s3 ln-s4">
+                <line class="ln-sc-link" x1="370" y1="125" x2="400" y2="125" />
+                <rect class="ln-sc-box" x="400" y="80" width="210" height="90" rx="14" />
+                <text class="ln-sc-label" x="505" y="110">/spade/api</text>
+                <text class="ln-sc-note" x="505" y="132">JSON · events/stream</text>
+                <text class="ln-sc-note" x="505" y="152">curl · scripts · tests</text>
+            </g>
+
+            <g class="ln-sv ln-s4">
+                <rect class="l30-lock" x="150" y="12" width="470" height="226" rx="18" />
+                <text class="ln-sc-note" x="500" y="200">🔒 token: all of /spade</text>
+                <text class="ln-sc-note" x="500" y="220">your pages at / stay public</text>
+            </g>
+        </svg>
+    </StepPlayer>
+
+    <div class="ln-prose">
+        <p>
+            The first course switched the web interface on and took a look. Since SPADE 4.3 it is a
+            different tool: every page is live, built on the agent's event bus, and everything you see can also be
+            read — or done — through a JSON API.
+        </p>
+
+        <h2>Starting it</h2>
+        <pre class="ln-code">{startSnippet}</pre>
+        <p>
+            Each agent has its own web server, so each needs its own port (leave <code>port</code> out and SPADE
+            picks a free one: <code>agent.web.port</code> tells you which). By default it only listens on
+            <code>localhost</code>. The pages load nothing from the Internet, have a light and a dark theme, and
+            work on a phone.
+        </p>
+
+        <h2>The pages</h2>
+        <ul>
+            <li><strong>Dashboard</strong> (<code>/spade</code>): identity and presence, counters, behaviours, contacts, the live activity — your own events included — and the last messages.</li>
+            <li><strong>Behaviour page</strong>: its kind and status, mailbox, template in readable form, exit code, messages and lifecycle. An <code>FSMBehaviour</code> is drawn as a diagram with the current state and the transitions taken. A <em>kill</em> button stops it.</li>
+            <li><strong>Messages</strong> (<code>/spade/messages/</code>): every message with the behaviours that took it — or a warning if none did — filters, export, and a <em>Conversations</em> tab that draws each thread as a sequence diagram.</li>
+            <li><strong>Presence</strong> (<code>/spade/presence/</code>) and each <strong>contact</strong>: change the agent's presence, approve or reject subscription requests, add contacts and chat with them.</li>
+            <li><strong>Logs</strong> (<code>/spade/logs/</code>), next lesson; and the pages of plugins such as the BDI and LLM inspectors.</li>
+        </ul>
+
+        <h2>The JSON API</h2>
+        <p>
+            The pages are clients of an API that is yours too. Actions are <code>POST</code> requests with a JSON
+            body, which pages from other sites cannot send:
+        </p>
+        <pre class="ln-code">{apiSnippet}</pre>
+        <pre class="ln-code">{curlSnippet}</pre>
+
+        <h2>The token</h2>
+        <p>
+            Without a token, anyone who can reach the port can stop the agent or send messages in its name. With
+            <code>token=</code> (or the variable <code>SPADE_WEB_TOKEN</code>) every request under
+            <code>/spade</code> needs it: the browser asks once and keeps it in a cookie; scripts send
+            <code>Authorization: Bearer …</code>. It travels in clear over HTTP, so beyond your own machine put
+            the interface behind HTTPS.
+        </p>
+        <p>
+            Your application can also add links to the side menu:
+        </p>
+        <pre class="ln-code">{menuSnippet}</pre>
+    </div>
+
+    <LiveCodeRunner
+        filename="worker.py"
+        code={exampleCode}
+        runCommand="uv run worker.py"
+        agents={[
+            { id: 'worker', label: 'worker@localhost', icon: 'gear', color: '#2f6bff' },
+            { id: 'curl', label: 'curl', icon: 'terminal', color: '#10b981' },
+        ]}
+        trace={exampleTrace}
+    />
+
+    <div class="ln-prose">
+        <p>
+            Open <code>http://localhost:10000/spade</code> while it runs: the dashboard counts the
+            <code>job.done</code> events, and the behaviour page draws the two states, lighting up the current
+            one. When you press <em>Stop agent</em>, <code>wait_until_finished()</code> returns and the program
+            ends.
+        </p>
+
+        <div class="ln-callout">
+            <i class="bi bi-lightbulb"></i>
+            <p>
+                <strong>Key idea</strong>
+                The web interface is not a separate monitor: it is a window on the event bus plus a few actions.
+                Anything you can click, a script can do through <code>/spade/api</code>.
+            </p>
+        </div>
+
+        <div class="ln-callout" style="--c: #f59e0b">
+            <i class="bi bi-exclamation-triangle"></i>
+            <p>
+                <strong>Watch out</strong>
+                <code>hostname="0.0.0.0"</code> exposes the agent to your whole network. SPADE warns if you do it
+                without a token, but the warning does not protect you.
+            </p>
+        </div>
+    </div>
+
+    <Challenges slug={slug} items={challenges} />
+</LearnLayout>
+
+<style is:global>
+    .l30-page rect {
+        fill: color-mix(in srgb, #2f6bff 10%, transparent);
+        stroke: #2f6bff;
+        stroke-width: 1.2;
+    }
+
+    .l30-page text {
+        font-size: 12px;
+        text-anchor: middle;
+        fill: var(--ln-text);
+    }
+
+    .ln-sp[data-step="2"] .l30-page {
+        animation: l30-in 0.35s both;
+        animation-delay: var(--d);
+    }
+
+    .l30-lock {
+        fill: none;
+        stroke: #f59e0b;
+        stroke-width: 2.5;
+        stroke-dasharray: 8 6;
+    }
+
+    @keyframes l30-in {
+        from {
+            opacity: 0;
+            transform: translateY(6px);
+        }
+    }
+</style>
