@@ -2,6 +2,8 @@ import asyncio
 
 from . import _runtime
 from .behaviour import FSMBehaviour
+from .container import Container
+from .web import WebApp
 from .events import EventBus, EventKind, behaviour_ref
 from .jid import JID
 from .presence import PresenceManager
@@ -28,6 +30,7 @@ class Agent:
         self.presence = None
         self._values = {}
         self.events = EventBus()
+        self.web = WebApp(self)
         self.waiting_at_barrier = False  # start_agents(barrier=True): not begun yet
         self._alive = False
         self._stopped = asyncio.Event()
@@ -37,8 +40,11 @@ class Agent:
     def name(self):
         return self.jid.local
 
-    async def start(self, auto_register=True, timeout=10):
-        """Connect the agent, run setup() and start its behaviours."""
+    async def start(self, auto_register=True, timeout=10, barrier=None):
+        """Connect the agent, run setup() and start its behaviours.
+
+        With a barrier, its behaviours begin when every agent of the barrier has started.
+        """
         if self._alive:
             return
         rt = _runtime.runtime
@@ -46,6 +52,7 @@ class Agent:
         # connecting to a server takes a moment: until then, messages to it are lost
         await asyncio.sleep(CONNECT_DELAY)
         rt.online[self.jid.bare] = self
+        Container()._notify(self, True)
         if self not in rt.agents:
             rt.agents.append(self)
         self.presence = PresenceManager(agent=self, approve_all=False)
@@ -54,7 +61,9 @@ class Agent:
         self._alive = True
         self._stopped.clear()
         self.events.publish(EventKind.AGENT_STARTED, jid=str(self.jid))
-        if not self.waiting_at_barrier:
+        if barrier is not None:
+            barrier._join(self)
+        elif not self.waiting_at_barrier:
             self._begin()
 
     def _begin(self):
@@ -96,6 +105,7 @@ class Agent:
                 await asyncio.wait(pending, timeout=1.0)
         self._alive = False
         _runtime.runtime.online.pop(self.jid.bare, None)
+        Container()._notify(self, False)
         self.events.publish(EventKind.AGENT_STOPPED, jid=str(self.jid))
         self._stopped.set()
 
@@ -119,6 +129,7 @@ class Agent:
             raise ValueError("The message has no receiver: set its 'to' field")
         if not msg.sender:
             msg.sender = str(self.jid)
+        Container()._hook_send(msg, self)
         await asyncio.sleep(0)
         _runtime.deliver(msg)
         self.events.publish(EventKind.MESSAGE_SENT, message=msg, behaviour=None)

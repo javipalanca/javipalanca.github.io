@@ -1,0 +1,229 @@
+---
+import LearnLayout from '../../../layouts/LearnLayout.astro';
+import StepPlayer from '../../../components/learn/StepPlayer.astro';
+import Challenges from '../../../components/learn/Challenges.astro';
+import type { Challenge } from '../../../components/learn/Challenges.astro';
+import LiveCodeRunner from '../../../components/LiveCodeRunner.astro';
+import type { TraceStep } from '../../../components/LiveCodeRunner.astro';
+
+const slug = 'fipa-conversations';
+
+const captions: string[] = [
+    "A request in the FIPA Request protocol: the client asks the weather agent to do something, in a <strong>conversation</strong> with its own id.",
+    "<strong>agree or refuse.</strong> The participant first says whether it will do it. Its answer carries the same <code>conversation-id</code>, and <code>in-reply-to</code> points to the request.",
+    "<strong>inform or failure.</strong> Then the result, or why it could not. Two conversations at once never get mixed up: each one has its own id.",
+    "<strong>One behaviour per conversation.</strong> A template on the <code>conversation-id</code> gives each behaviour only the answers to its own request."
+];
+
+const builderSnippet = "from spade.fipa_message import FIPAMessageBuilder, FIPAMessageParser\n\nmsg = (\n    FIPAMessageBuilder(sender=\"client@localhost\", receiver=\"weather@localhost\")\n    .set_performative(\"request\")          # required: InvalidPerformativeError if it is not FIPA\n    .set_body({\"city\": \"Valencia\"})       # encoded as JSON\n    .set_protocol(\"fipa-request\")\n    .set_reply_by(minutes=5)\n    .build()                              # + a new conversation-id and reply-with\n)\n\nparser = FIPAMessageParser(reply)\nparser.get_performative(), parser.get_conversation_id(), parser.parse_body()";
+
+const replySnippet = "reply = FIPAMessageBuilder.create_response_message(\n    original_msg=request, content={\"temperature\": 24}, performative=\"inform\"\n)\n# to the sender of request · same conversation-id, ontology and protocol\n# in-reply-to = the reply-with of request";
+
+const notUnderstoodSnippet = "valid, error = FIPAMessageParser(msg).validate_fipa_message()\nif not valid:\n    await self.send(FIPAMessageBuilder.create_response_message(\n        original_msg=msg, content={\"error\": error}, performative=\"not-understood\"))";
+
+const exampleCode = "import math\n\nimport spade\nfrom spade.agent import Agent\nfrom spade.behaviour import CyclicBehaviour, OneShotBehaviour\nfrom spade.fipa_message import FIPAMessageBuilder, FIPAMessageParser\nfrom spade.template import Template\n\n\nclass WeatherAgent(Agent):\n    \"\"\"Participant: it answers the requests for the temperature of a city.\"\"\"\n\n    TEMPERATURES = {\"valencia\": 24, \"madrid\": 18}\n\n    class AnswerRequests(CyclicBehaviour):\n        async def reply(self, request, performative, content):\n            reply = FIPAMessageBuilder.create_response_message(\n                original_msg=request, content=content, performative=performative\n            )\n            await self.send(reply)\n\n        async def run(self):\n            request = await self.receive(timeout=math.inf)\n            content = FIPAMessageParser(request).parse_body()\n            if content.get(\"action\") != \"get-temperature\":\n                await self.reply(request, \"refuse\", {\"reason\": \"unknown action\"})\n                return\n\n            await self.reply(request, \"agree\", {})  # the request is accepted\n            city = content[\"parameters\"][\"city\"]\n            temperature = self.agent.TEMPERATURES.get(city.lower())\n            if temperature is None:\n                await self.reply(request, \"failure\", {\"reason\": f\"no data of {city}\"})\n            else:\n                await self.reply(\n                    request, \"inform\", {\"city\": city, \"temperature\": temperature}\n                )\n\n    async def setup(self):\n        # only the requests of the fipa-request protocol\n        template = Template(\n            metadata={\"performative\": \"request\", \"protocol\": \"fipa-request\"}\n        )\n        self.add_behaviour(self.AnswerRequests(), template)\n\n\nclass ClientAgent(Agent):\n    \"\"\"Initiator: it asks for the temperature of some cities.\"\"\"\n\n    class AskTemperature(OneShotBehaviour):\n        def __init__(self, request):\n            super().__init__()\n            self.request = request\n\n        async def run(self):\n            await self.send(self.request)\n            city = FIPAMessageParser(self.request).parse_body()[\"parameters\"][\"city\"]\n\n            reply = await self.receive(timeout=10)\n            if reply is not None and reply.get_metadata(\"performative\") == \"agree\":\n                reply = await self.receive(timeout=10)  # the result comes next\n            if reply is None:\n                print(f\"{city}: no answer\")\n                return\n\n            parser = FIPAMessageParser(reply)\n            print(f\"{city}: {parser.get_performative()} {parser.parse_body()}\")\n\n    async def setup(self):\n        for city in (\"Valencia\", \"Paris\"):\n            request = FIPAMessageBuilder.create_request_message(\n                sender=str(self.jid),\n                receiver=\"weather@localhost\",\n                action=\"get-temperature\",\n                parameters={\"city\": city},\n            )\n            # the behaviour receives the replies of its conversation only\n            conversation = Template(\n                metadata={\"conversation-id\": request.get_metadata(\"conversation-id\")}\n            )\n            self.add_behaviour(self.AskTemperature(request), conversation)\n\n\nasync def main():\n    weather = WeatherAgent(\"weather@localhost\", \"secret\")\n    await weather.start()\n    client = ClientAgent(\"client@localhost\", \"secret\")\n    await client.start()\n\n    for behaviour in list(client.behaviours):\n        await behaviour.join()\n    await client.stop()\n    await weather.stop()\n\n\nif __name__ == \"__main__\":\n    spade.run(main(), embedded_xmpp_server=True)\n";
+
+const exampleTrace: TraceStep[] = [
+    {
+        "kind": "cmd",
+        "text": "uv run fipa_request.py"
+    },
+    {
+        "kind": "msg",
+        "dir": "out",
+        "text": "request get-temperature Valencia · conv-a"
+    },
+    {
+        "kind": "msg",
+        "dir": "out",
+        "text": "request get-temperature Paris · conv-b"
+    },
+    {
+        "kind": "msg",
+        "dir": "in",
+        "text": "agree · conv-a"
+    },
+    {
+        "kind": "msg",
+        "dir": "in",
+        "text": "inform {city: Valencia, temperature: 24} · conv-a"
+    },
+    {
+        "kind": "msg",
+        "dir": "in",
+        "text": "agree · conv-b"
+    },
+    {
+        "kind": "msg",
+        "dir": "in",
+        "text": "failure {reason: no data of Paris} · conv-b"
+    },
+    {
+        "kind": "print",
+        "text": "Valencia: inform {'city': 'Valencia', 'temperature': 24}"
+    },
+    {
+        "kind": "print",
+        "text": "Paris: failure {'reason': 'no data of Paris'}"
+    }
+];
+
+const challenges: Challenge[] = [
+    {
+        "type": "code",
+        "id": "mixed",
+        "prompt": "The client asks for Valencia and Paris at once, and gets Valencia's weather for Paris. <strong>Make each behaviour receive only the answers of its own conversation.</strong>",
+        "filename": "fipa_request.py",
+        "command": "uv run fipa_request.py",
+        "starter": "import math\n\nimport spade\nfrom spade.agent import Agent\nfrom spade.behaviour import CyclicBehaviour, OneShotBehaviour\nfrom spade.fipa_message import FIPAMessageBuilder, FIPAMessageParser\nfrom spade.template import Template\n\n\nclass WeatherAgent(Agent):\n    \"\"\"Participant: it answers the requests for the temperature of a city.\"\"\"\n\n    TEMPERATURES = {\"valencia\": 24, \"madrid\": 18}\n\n    class AnswerRequests(CyclicBehaviour):\n        async def reply(self, request, performative, content):\n            reply = FIPAMessageBuilder.create_response_message(\n                original_msg=request, content=content, performative=performative\n            )\n            await self.send(reply)\n\n        async def run(self):\n            request = await self.receive(timeout=math.inf)\n            content = FIPAMessageParser(request).parse_body()\n            if content.get(\"action\") != \"get-temperature\":\n                await self.reply(request, \"refuse\", {\"reason\": \"unknown action\"})\n                return\n\n            await self.reply(request, \"agree\", {})  # the request is accepted\n            city = content[\"parameters\"][\"city\"]\n            temperature = self.agent.TEMPERATURES.get(city.lower())\n            if temperature is None:\n                await self.reply(request, \"failure\", {\"reason\": f\"no data of {city}\"})\n            else:\n                await self.reply(\n                    request, \"inform\", {\"city\": city, \"temperature\": temperature}\n                )\n\n    async def setup(self):\n        # only the requests of the fipa-request protocol\n        template = Template(\n            metadata={\"performative\": \"request\", \"protocol\": \"fipa-request\"}\n        )\n        self.add_behaviour(self.AnswerRequests(), template)\n\n\nclass ClientAgent(Agent):\n    \"\"\"Initiator: it asks for the temperature of some cities.\"\"\"\n\n    class AskTemperature(OneShotBehaviour):\n        def __init__(self, request):\n            super().__init__()\n            self.request = request\n\n        async def run(self):\n            await self.send(self.request)\n            city = FIPAMessageParser(self.request).parse_body()[\"parameters\"][\"city\"]\n\n            reply = await self.receive(timeout=10)\n            if reply is not None and reply.get_metadata(\"performative\") == \"agree\":\n                reply = await self.receive(timeout=10)  # the result comes next\n            if reply is None:\n                print(f\"{city}: no answer\")\n                return\n\n            parser = FIPAMessageParser(reply)\n            print(f\"{city}: {parser.get_performative()} {parser.parse_body()}\")\n\n    async def setup(self):\n        for city in (\"Valencia\", \"Paris\"):\n            request = FIPAMessageBuilder.create_request_message(\n                sender=str(self.jid),\n                receiver=\"weather@localhost\",\n                action=\"get-temperature\",\n                parameters={\"city\": city},\n            )\n            self.add_behaviour(self.AskTemperature(request))\n\n\nasync def main():\n    weather = WeatherAgent(\"weather@localhost\", \"secret\")\n    await weather.start()\n    client = ClientAgent(\"client@localhost\", \"secret\")\n    await client.start()\n\n    for behaviour in list(client.behaviours):\n        await behaviour.join()\n    await client.stop()\n    await weather.stop()\n\n\nif __name__ == \"__main__\":\n    spade.run(main(), embedded_xmpp_server=True)\n",
+        "solution": "import math\n\nimport spade\nfrom spade.agent import Agent\nfrom spade.behaviour import CyclicBehaviour, OneShotBehaviour\nfrom spade.fipa_message import FIPAMessageBuilder, FIPAMessageParser\nfrom spade.template import Template\n\n\nclass WeatherAgent(Agent):\n    \"\"\"Participant: it answers the requests for the temperature of a city.\"\"\"\n\n    TEMPERATURES = {\"valencia\": 24, \"madrid\": 18}\n\n    class AnswerRequests(CyclicBehaviour):\n        async def reply(self, request, performative, content):\n            reply = FIPAMessageBuilder.create_response_message(\n                original_msg=request, content=content, performative=performative\n            )\n            await self.send(reply)\n\n        async def run(self):\n            request = await self.receive(timeout=math.inf)\n            content = FIPAMessageParser(request).parse_body()\n            if content.get(\"action\") != \"get-temperature\":\n                await self.reply(request, \"refuse\", {\"reason\": \"unknown action\"})\n                return\n\n            await self.reply(request, \"agree\", {})  # the request is accepted\n            city = content[\"parameters\"][\"city\"]\n            temperature = self.agent.TEMPERATURES.get(city.lower())\n            if temperature is None:\n                await self.reply(request, \"failure\", {\"reason\": f\"no data of {city}\"})\n            else:\n                await self.reply(\n                    request, \"inform\", {\"city\": city, \"temperature\": temperature}\n                )\n\n    async def setup(self):\n        # only the requests of the fipa-request protocol\n        template = Template(\n            metadata={\"performative\": \"request\", \"protocol\": \"fipa-request\"}\n        )\n        self.add_behaviour(self.AnswerRequests(), template)\n\n\nclass ClientAgent(Agent):\n    \"\"\"Initiator: it asks for the temperature of some cities.\"\"\"\n\n    class AskTemperature(OneShotBehaviour):\n        def __init__(self, request):\n            super().__init__()\n            self.request = request\n\n        async def run(self):\n            await self.send(self.request)\n            city = FIPAMessageParser(self.request).parse_body()[\"parameters\"][\"city\"]\n\n            reply = await self.receive(timeout=10)\n            if reply is not None and reply.get_metadata(\"performative\") == \"agree\":\n                reply = await self.receive(timeout=10)  # the result comes next\n            if reply is None:\n                print(f\"{city}: no answer\")\n                return\n\n            parser = FIPAMessageParser(reply)\n            print(f\"{city}: {parser.get_performative()} {parser.parse_body()}\")\n\n    async def setup(self):\n        for city in (\"Valencia\", \"Paris\"):\n            request = FIPAMessageBuilder.create_request_message(\n                sender=str(self.jid),\n                receiver=\"weather@localhost\",\n                action=\"get-temperature\",\n                parameters={\"city\": city},\n            )\n            # the behaviour receives the replies of its conversation only\n            conversation = Template(\n                metadata={\"conversation-id\": request.get_metadata(\"conversation-id\")}\n            )\n            self.add_behaviour(self.AskTemperature(request), conversation)\n\n\nasync def main():\n    weather = WeatherAgent(\"weather@localhost\", \"secret\")\n    await weather.start()\n    client = ClientAgent(\"client@localhost\", \"secret\")\n    await client.start()\n\n    for behaviour in list(client.behaviours):\n        await behaviour.join()\n    await client.stop()\n    await weather.stop()\n\n\nif __name__ == \"__main__\":\n    spade.run(main(), embedded_xmpp_server=True)\n",
+        "expected": [
+            "Valencia: inform {'city': 'Valencia', 'temperature': 24}",
+            "Paris: failure {'reason': 'no data of Paris'}"
+        ],
+        "checks": [
+            {
+                "pattern": "conversation-id",
+                "message": "use a template on the conversation-id of each request."
+            }
+        ],
+        "hint": "Add each AskTemperature with a Template(metadata={\"conversation-id\": ...}) built from its request."
+    },
+    {
+        "type": "code",
+        "id": "not-understood",
+        "prompt": "An old client sends a request that says its body is JSON, but it is plain text. The weather agent's behaviour crashes and the client gets no answer. <strong>Validate the request and answer <code>not-understood</code> with the error.</strong>",
+        "filename": "weather.py",
+        "command": "uv run weather.py",
+        "starter": "import math\n\nimport spade\nfrom spade.agent import Agent\nfrom spade.behaviour import CyclicBehaviour, OneShotBehaviour\nfrom spade.fipa_message import FIPAMessageBuilder, FIPAMessageParser\nfrom spade.message import Message\n\n\nclass WeatherAgent(Agent):\n    class AnswerRequests(CyclicBehaviour):\n        async def run(self):\n            request = await self.receive(timeout=math.inf)\n            parser = FIPAMessageParser(request)\n            city = parser.parse_body()[\"parameters\"][\"city\"]\n            reply = FIPAMessageBuilder.create_response_message(\n                original_msg=request, content={\"city\": city, \"temperature\": 24}, performative=\"inform\"\n            )\n            await self.send(reply)\n\n    async def setup(self):\n        self.add_behaviour(self.AnswerRequests())\n\n\nclass ClientAgent(Agent):\n    class Ask(OneShotBehaviour):\n        async def run(self):\n            # an old client: it says it speaks JSON, but writes plain text\n            msg = Message(to=\"weather@localhost\", body=\"temperature of Valencia, please\")\n            for key, value in {\"performative\": \"request\", \"conversation-id\": \"c1\",\n                               \"language\": \"json\", \"protocol\": \"fipa-request\"}.items():\n                msg.set_metadata(key, value)\n            await self.send(msg)\n            reply = await self.receive(timeout=3)\n            if reply is None:\n                print(\"client: no answer\")\n            else:\n                parser = FIPAMessageParser(reply)\n                print(\"client:\", parser.get_performative(), parser.parse_body())\n            await self.agent.stop()\n\n    async def setup(self):\n        self.add_behaviour(self.Ask())\n\n\nasync def main():\n    weather = WeatherAgent(\"weather@localhost\", \"secret\")\n    client = ClientAgent(\"client@localhost\", \"secret\")\n    await spade.start_agents([weather, client], barrier=True)\n    await spade.wait_until_finished(client)\n    await weather.stop()\n\n\nif __name__ == \"__main__\":\n    spade.run(main(), embedded_xmpp_server=True)\n",
+        "solution": "import math\n\nimport spade\nfrom spade.agent import Agent\nfrom spade.behaviour import CyclicBehaviour, OneShotBehaviour\nfrom spade.fipa_message import FIPAMessageBuilder, FIPAMessageParser\nfrom spade.message import Message\n\n\nclass WeatherAgent(Agent):\n    class AnswerRequests(CyclicBehaviour):\n        async def run(self):\n            request = await self.receive(timeout=math.inf)\n            parser = FIPAMessageParser(request)\n            valid, error = parser.validate_fipa_message()\n            if not valid:\n                reply = FIPAMessageBuilder.create_response_message(\n                    original_msg=request, content={\"error\": error}, performative=\"not-understood\"\n                )\n                await self.send(reply)\n                return\n            city = parser.parse_body()[\"parameters\"][\"city\"]\n            reply = FIPAMessageBuilder.create_response_message(\n                original_msg=request, content={\"city\": city, \"temperature\": 24}, performative=\"inform\"\n            )\n            await self.send(reply)\n\n    async def setup(self):\n        self.add_behaviour(self.AnswerRequests())\n\n\nclass ClientAgent(Agent):\n    class Ask(OneShotBehaviour):\n        async def run(self):\n            # an old client: it says it speaks JSON, but writes plain text\n            msg = Message(to=\"weather@localhost\", body=\"temperature of Valencia, please\")\n            for key, value in {\"performative\": \"request\", \"conversation-id\": \"c1\",\n                               \"language\": \"json\", \"protocol\": \"fipa-request\"}.items():\n                msg.set_metadata(key, value)\n            await self.send(msg)\n            reply = await self.receive(timeout=3)\n            if reply is None:\n                print(\"client: no answer\")\n            else:\n                parser = FIPAMessageParser(reply)\n                print(\"client:\", parser.get_performative(), parser.parse_body())\n            await self.agent.stop()\n\n    async def setup(self):\n        self.add_behaviour(self.Ask())\n\n\nasync def main():\n    weather = WeatherAgent(\"weather@localhost\", \"secret\")\n    client = ClientAgent(\"client@localhost\", \"secret\")\n    await spade.start_agents([weather, client], barrier=True)\n    await spade.wait_until_finished(client)\n    await weather.stop()\n\n\nif __name__ == \"__main__\":\n    spade.run(main(), embedded_xmpp_server=True)\n",
+        "expected": [
+            "client: not-understood {'error': 'Message body is not valid JSON'}"
+        ],
+        "checks": [
+            {
+                "pattern": "validate_fipa_message\\(",
+                "message": "use validate_fipa_message() of the parser."
+            }
+        ],
+        "hint": "parser.validate_fipa_message() returns (valid, error); answer with create_response_message(..., performative=\"not-understood\")."
+    },
+    {
+        "type": "choice",
+        "id": "in-reply-to",
+        "prompt": "The request has <code>conversation-id=c7</code> and <code>reply-with=m42</code>. What does the answer made with <code>create_response_message(request, ...)</code> have?",
+        "options": [
+            "<code>conversation-id=c7</code> and <code>in-reply-to=m42</code>",
+            "A new <code>conversation-id</code> and <code>in-reply-to=c7</code>",
+            "<code>conversation-id=m42</code>",
+            "<code>reply-with=m42</code>, the same as the request"
+        ],
+        "answer": 0,
+        "explain": "The conversation is the same, and the answer says which message it answers with <code>in-reply-to</code> (the <code>reply-with</code> of that message). The answer gets a new <code>reply-with</code> of its own, in case someone answers it in turn.",
+        "hint": "One field names the conversation, another one the message."
+    }
+];
+---
+
+<LearnLayout
+    slug={slug}
+    course="advanced"
+    description="FIPA-ACL conversations in SPADE: FIPAMessageBuilder and FIPAMessageParser, conversation-id, reply-with and in-reply-to, the FIPA Request protocol with agree, refuse, inform and failure, one behaviour per conversation, and not-understood."
+>
+    <StepPlayer captions={captions}>
+        <svg class="ln-scene" viewBox="0 0 640 250" role="img" aria-label="Animation: a client and a weather agent exchange the messages of the FIPA Request protocol, all with the same conversation-id.">
+
+            <g class="ln-sc-agent" transform="translate(80 125)"><circle r="26" /><text class="ln-sc-glyph" y="10">♠</text><text class="ln-sc-label" y="46">client</text></g>
+            <g class="ln-sc-agent" transform="translate(560 125)" style="--c:#10b981"><circle r="26" /><text class="ln-sc-glyph" y="10">♠</text><text class="ln-sc-label" y="46">weather</text></g>
+            <line class="l38-life" x1="80" y1="160" x2="80" y2="240" /><line class="l38-life" x1="560" y1="160" x2="560" y2="240" />
+            <g class="ln-sv ln-s1 ln-s2 ln-s3 ln-s4"><line class="ln-sc-link" x1="110" y1="60" x2="530" y2="60" /><text class="ln-sc-note" x="320" y="50">request · get-temperature(Valencia) · conv-1</text></g>
+            <g class="ln-sv ln-s2 ln-s3 ln-s4"><line class="ln-sc-link" x1="530" y1="95" x2="110" y2="95" /><text class="ln-sc-note" x="320" y="88">agree · conv-1 · in-reply-to msg-7a</text></g>
+            <g class="ln-sv ln-s3 ln-s4"><line class="ln-sc-link" x1="530" y1="200" x2="110" y2="200" /><text class="ln-sc-note" x="320" y="193">inform &#123;"temperature": 24&#125; · conv-1</text>
+                <text class="ln-sc-note" x="320" y="232">conv-2 (Paris): agree · failure &#123;"reason": …&#125;</text></g>
+            <g class="ln-sv ln-s4"><rect class="ln-sc-box" x="150" y="130" width="340" height="40" rx="8" /><text class="ln-sc-note" x="320" y="155">Template(metadata=&#123;"conversation-id": "conv-1"&#125;)</text></g>
+        </svg>
+    </StepPlayer>
+
+    <div class="ln-prose">
+        <p>
+            The first course used performatives in the metadata by hand. For real protocols SPADE has a builder
+            and a parser that fill in the fields of FIPA-ACL for you: who speaks, in which
+            <strong>conversation</strong>, answering which message, and by when.
+        </p>
+        <pre class="ln-code">{builderSnippet}</pre>
+
+        <h2>Conversations</h2>
+        <p>
+            Every message built has a <code>conversation-id</code> and its own <code>reply-with</code>. An answer
+            keeps the conversation and points to the message it answers with <code>in-reply-to</code>:
+        </p>
+        <pre class="ln-code">{replySnippet}</pre>
+        <p>
+            With that, a template on the <code>conversation-id</code> is enough for a behaviour to follow
+            <em>its</em> conversation, however many are going on at the same time.
+        </p>
+    </div>
+
+    <LiveCodeRunner
+        filename="fipa_request.py"
+        code={exampleCode}
+        runCommand="uv run fipa_request.py"
+        agents={[
+    {
+        "id": "client",
+        "label": "client@localhost",
+        "icon": "person",
+        "color": "#2f6bff"
+    },
+    {
+        "id": "weather",
+        "label": "weather@localhost",
+        "icon": "cloud-sun",
+        "color": "#10b981"
+    }
+]}
+        trace={exampleTrace}
+    />
+
+    <div class="ln-prose">
+        <p>
+            This is the example of the SPADE repository, <code>examples/fipa_request.py</code>. The client starts
+            two conversations at once, one behaviour each. The participant follows the protocol: first
+            <code>agree</code> (or <code>refuse</code>), then <code>inform</code> (or <code>failure</code>).
+            Without the template on the conversation, both behaviours would receive all four answers.
+        </p>
+
+        <h2>When the message makes no sense</h2>
+        <p>
+            A message with no performative, no conversation or a body that is not the JSON it claims is
+            answered with <code>not-understood</code>, instead of being ignored or crashing the behaviour:
+        </p>
+        <pre class="ln-code">{notUnderstoodSnippet}</pre>
+
+        <div class="ln-callout">
+            <i class="bi bi-lightbulb"></i>
+            <p>
+                <strong>Key idea</strong>
+                A protocol is a conversation with rules. Give each conversation its id, answer with <code>create_response_message</code>, and follow each one with its own template.
+            </p>
+        </div>
+
+        <div class="ln-callout" style="--c: #f59e0b">
+            <i class="bi bi-exclamation-triangle"></i>
+            <p>
+                <strong>Watch out</strong>
+                <code>parse_body()</code> never raises: if the body is not valid JSON it returns the text as it is. Check the type (or validate first) before reading fields from it.
+            </p>
+        </div>
+    </div>
+
+    <Challenges slug={slug} items={challenges} />
+</LearnLayout>
+
+<style is:global>
+    .l38-life {
+        stroke: var(--ln-border, #94a3b8);
+        stroke-width: 2;
+        stroke-dasharray: 4 6;
+    }
+</style>

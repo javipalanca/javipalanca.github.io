@@ -6,6 +6,7 @@ from collections import defaultdict
 from datetime import datetime, timedelta
 
 from . import _runtime
+from .container import Container
 from .events import EventKind, behaviour_ref
 from .message import Message
 
@@ -192,6 +193,59 @@ class CyclicBehaviour:
         self._exit_code = value
 
     # ---- messaging --------------------------------------------------
+    # ---- files (HTTP File Upload, XEP-0363) ---------------------------------
+    async def upload_file(self, filename, input_file=None):
+        """Upload a file to the server; returns its URL (None if it fails).
+
+        Here the "server" keeps the file in memory, at a URL like the real one."""
+        import os
+        import uuid
+
+        try:
+            data = input_file.read() if input_file is not None else open(filename, "rb").read()
+        except OSError as error:
+            sys.stderr.write(f"Service unavailable: {error}\n")
+            return None
+        url = f"http://localhost:9090/upload/{uuid.uuid4().hex[:8]}/{os.path.basename(filename)}"
+        _runtime.runtime.files[url] = bytes(data)
+        await asyncio.sleep(0)
+        return url
+
+    async def send_file(self, to, url):
+        """Send the URL of an uploaded file to `to` (performative "0363", metadata url)."""
+        msg = Message(to=to)
+        msg.set_metadata("performative", "0363")
+        msg.set_metadata("url", url)
+        await self.send(msg)
+
+    async def upload_and_send_file(self, to, filename, input_file=None):
+        url = await self.upload_file(filename, input_file)
+        if url:
+            await self.send_file(to, url)
+        return url
+
+    async def download_file(self, url, dest_path=None):
+        """Download an uploaded file into the directory dest_path; returns its Path (None if it fails)."""
+        import os
+        from pathlib import Path
+
+        path = Path(dest_path if dest_path is not None else os.getcwd())
+        if path.suffix or not path.is_dir():
+            raise ValueError("dest_path must be an existing valid dir, with no filename")
+        data = _runtime.runtime.files.get(url)
+        await asyncio.sleep(0)
+        if data is None:
+            sys.stderr.write(f"Error downloading from {url}: HTTP 404\n")
+            return None
+        target = path / (url.rstrip("/").rsplit("/", 1)[-1] or "download")
+        target.write_bytes(data)
+        return target
+
+    @property
+    def presence(self):
+        """The presence manager of the agent (self.agent.presence)."""
+        return self.agent.presence
+
     async def send(self, msg):
         if not isinstance(msg, Message):
             raise TypeError("send() expects a spade.message.Message")
@@ -199,6 +253,7 @@ class CyclicBehaviour:
             raise ValueError("The message has no receiver: set its 'to' field")
         if not msg.sender:
             msg.sender = str(self.agent.jid)
+        Container()._hook_send(msg, self)
         await asyncio.sleep(0)
         _runtime.deliver(msg)
         self.agent.events.publish(EventKind.MESSAGE_SENT, message=msg, behaviour=behaviour_ref(self))
@@ -218,7 +273,9 @@ class CyclicBehaviour:
                 return None
             if self.queue.empty():
                 return None
-        return self.queue.get_nowait()
+        msg = self.queue.get_nowait()
+        Container()._hook_receive(msg, self)
+        return msg
 
     def enqueue(self, message):
         self.queue.put_nowait(message)

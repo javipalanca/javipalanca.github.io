@@ -165,10 +165,10 @@ export const advancedSections: Section[] = [
     icon: "bricks",
     color: "#10b981",
     lessons: [
-      { slug: "barriers", title: "Starting together: barriers", minutes: 6, exercises: 3 },
-      { slug: "own-web-app", title: "Your agent's own web app", minutes: 8, exercises: 3 },
-      { slug: "container-and-async", title: "The container and the async API", minutes: 7, exercises: 3 },
-      { slug: "writing-a-plugin", title: "Writing a plugin", minutes: 8, exercises: 3 },
+      { slug: "barriers", title: "Starting together: barriers", minutes: 6, exercises: 3, ready: true },
+      { slug: "own-web-app", title: "Your agent's own web app", minutes: 8, exercises: 3, ready: true },
+      { slug: "container-and-async", title: "The container and the async API", minutes: 7, exercises: 3, ready: true },
+      { slug: "writing-a-plugin", title: "Writing a plugin", minutes: 8, exercises: 3, ready: true },
     ],
   },
   {
@@ -178,10 +178,10 @@ export const advancedSections: Section[] = [
     icon: "chat-square-dots",
     color: "#f59e0b",
     lessons: [
-      { slug: "message-routing", title: "Where messages go", minutes: 6, exercises: 3 },
-      { slug: "fipa-conversations", title: "FIPA-ACL conversations", minutes: 7, exercises: 3 },
-      { slug: "presence-in-depth", title: "Presence, for real", minutes: 7, exercises: 3 },
-      { slug: "files-and-many-agents", title: "Files and many agents", minutes: 6, exercises: 3 },
+      { slug: "message-routing", title: "Where messages go", minutes: 6, exercises: 3, ready: true },
+      { slug: "fipa-conversations", title: "FIPA-ACL conversations", minutes: 7, exercises: 3, ready: true },
+      { slug: "presence-in-depth", title: "Presence, for real", minutes: 7, exercises: 3, ready: true },
+      { slug: "files-and-many-agents", title: "Files and many agents", minutes: 6, exercises: 3, ready: true },
     ],
   },
   {
@@ -191,9 +191,9 @@ export const advancedSections: Section[] = [
     icon: "lightbulb",
     color: "#ec4899",
     lessons: [
-      { slug: "bdi-debugging", title: "Debugging a BDI agent", minutes: 7, exercises: 3 },
-      { slug: "bdi-and-python", title: "BDI meets Python", minutes: 7, exercises: 3 },
-      { slug: "bdi-communication", title: "BDI agents talking", minutes: 7, exercises: 3 },
+      { slug: "bdi-debugging", title: "Debugging a BDI agent", minutes: 7, exercises: 3, ready: true },
+      { slug: "bdi-and-python", title: "BDI meets Python", minutes: 7, exercises: 3, ready: true },
+      { slug: "bdi-communication", title: "BDI agents talking", minutes: 7, exercises: 3, ready: true },
     ],
   },
   {
@@ -203,10 +203,10 @@ export const advancedSections: Section[] = [
     icon: "stars",
     color: "#8b5cf6",
     lessons: [
-      { slug: "llm-inspector", title: "The LLM inspector, tokens and cost", minutes: 7, exercises: 3 },
-      { slug: "durable-conversations", title: "Durable conversations", minutes: 8, exercises: 3 },
-      { slug: "handoffs-and-swarms", title: "Handoffs, swarms and a directory of agents", minutes: 8, exercises: 3 },
-      { slug: "mcp-and-a2a", title: "Beyond XMPP: MCP and A2A", minutes: 7, exercises: 3 },
+      { slug: "llm-inspector", title: "The LLM inspector, tokens and cost", minutes: 7, exercises: 3, ready: true },
+      { slug: "durable-conversations", title: "Durable conversations", minutes: 8, exercises: 3, ready: true },
+      { slug: "handoffs-and-swarms", title: "Handoffs, swarms and a directory of agents", minutes: 8, exercises: 3, ready: true },
+      { slug: "mcp-and-a2a", title: "Beyond XMPP: MCP and A2A", minutes: 7, exercises: 3, ready: true },
     ],
   },
   {
@@ -215,7 +215,7 @@ export const advancedSections: Section[] = [
     blurb: "A market of BDI and LLM agents, debugged and traced from end to end.",
     icon: "trophy",
     color: "#14b8a6",
-    lessons: [{ slug: "advanced-capstone", title: "Advanced capstone", minutes: 15, exercises: 3 }],
+    lessons: [{ slug: "advanced-capstone", title: "Advanced capstone", minutes: 15, exercises: 3, ready: true }],
   },
 ];
 

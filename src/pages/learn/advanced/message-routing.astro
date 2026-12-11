@@ -1,0 +1,221 @@
+---
+import LearnLayout from '../../../layouts/LearnLayout.astro';
+import StepPlayer from '../../../components/learn/StepPlayer.astro';
+import Challenges from '../../../components/learn/Challenges.astro';
+import type { Challenge } from '../../../components/learn/Challenges.astro';
+import LiveCodeRunner from '../../../components/LiveCodeRunner.astro';
+import type { TraceStep } from '../../../components/LiveCodeRunner.astro';
+
+const slug = 'message-routing';
+
+const captions: string[] = [
+    "A message arrives at the agent. Which behaviour gets it? SPADE asks the template of <strong>each</strong> behaviour.",
+    "<strong>Every match.</strong> The message goes to the mailbox of every behaviour whose template matches it, not just the first one.",
+    "<strong>No template, every message.</strong> A behaviour added without a template matches anything: it gets a copy of every message, also those meant for the others.",
+    "<strong>No match, no mailbox.</strong> If no template matches, the message is dropped: a warning in the log and a <code>message.unmatched</code> event."
+];
+
+const combineSnippet = "from spade.template import Template\n\nrequest = Template(metadata={\"performative\": \"request\"})\nquery = Template(metadata={\"performative\": \"query-ref\"})\n\nrequest | query                              # either of them\nrequest & Template(sender=\"boss@localhost\")  # both\n~(request | query)                           # anything else\nTemplate(thread=\"order-42\")                  # one conversation";
+
+const lostSnippet = "for event in agent.events.list(kinds=[\"message.unmatched\"]):\n    print(event.message.sender, event.message.body)";
+
+const exampleCode = "import asyncio\n\nimport spade\nfrom spade.agent import Agent\nfrom spade.behaviour import CyclicBehaviour, OneShotBehaviour\nfrom spade.message import Message\nfrom spade.template import Template\n\n\nclass Desk(Agent):\n    class Collect(CyclicBehaviour):\n        \"\"\"Keeps what it receives, to print it at the end.\"\"\"\n\n        def __init__(self, label):\n            super().__init__()\n            self.label = label\n            self.got = []\n\n        async def run(self):\n            msg = await self.receive(timeout=1)\n            if msg:\n                self.got.append(msg.body)\n\n    async def setup(self):\n        self.orders = self.Collect(\"orders\")\n        self.questions = self.Collect(\"questions\")\n        self.add_behaviour(self.orders, Template(metadata={\"performative\": \"request\"}))\n        self.add_behaviour(self.questions, Template(metadata={\"performative\": \"query-ref\"}))\n\n\nclass Customer(Agent):\n    class Write(OneShotBehaviour):\n        async def run(self):\n            for performative, body in [(\"request\", \"two coffees\"), (\"query-ref\", \"opening hours?\"),\n                                       (\"inform\", \"I am outside\"), (\"request\", \"the bill\")]:\n                msg = Message(to=\"desk@localhost\", body=body)\n                msg.set_metadata(\"performative\", performative)\n                await self.send(msg)\n            await self.agent.stop()\n\n    async def setup(self):\n        self.add_behaviour(self.Write())\n\n\nasync def main():\n    desk = Desk(\"desk@localhost\", \"secret\")\n    customer = Customer(\"customer@localhost\", \"secret\")\n    await spade.start_agents([desk, customer], barrier=True)\n    await spade.wait_until_finished(customer)\n    await asyncio.sleep(0.5)            # the last messages reach their behaviours\n    await desk.stop()\n\n    for behaviour in (desk.orders, desk.questions):\n        print(f\"{behaviour.label}: {behaviour.got}\")\n    for event in desk.events.list(kinds=[\"message.unmatched\"]):\n        print(\"unmatched:\", event.message.body)\n\n\nif __name__ == \"__main__\":\n    spade.run(main(), embedded_xmpp_server=True)\n";
+
+const exampleTrace: TraceStep[] = [
+    {
+        "kind": "cmd",
+        "text": "uv run desk.py"
+    },
+    {
+        "kind": "msg",
+        "dir": "out",
+        "text": "request · two coffees"
+    },
+    {
+        "kind": "msg",
+        "dir": "out",
+        "text": "query-ref · opening hours?"
+    },
+    {
+        "kind": "msg",
+        "dir": "out",
+        "text": "inform · I am outside"
+    },
+    {
+        "kind": "msg",
+        "dir": "out",
+        "text": "request · the bill"
+    },
+    {
+        "kind": "info",
+        "text": "WARNING No behaviour matched for message: … I am outside"
+    },
+    {
+        "kind": "print",
+        "text": "orders: ['two coffees', 'the bill']"
+    },
+    {
+        "kind": "print",
+        "text": "questions: ['opening hours?']"
+    },
+    {
+        "kind": "print",
+        "text": "unmatched: I am outside"
+    }
+];
+
+const challenges: Challenge[] = [
+    {
+        "type": "code",
+        "id": "others",
+        "prompt": "The desk wants a third behaviour, <code>others</code>, for whatever the other two do not take, so that nothing is lost. Added without a template it takes <em>everything</em>. <strong>Give it a template that matches exactly the rest.</strong>",
+        "filename": "desk.py",
+        "command": "uv run desk.py",
+        "starter": "import asyncio\n\nimport spade\nfrom spade.agent import Agent\nfrom spade.behaviour import CyclicBehaviour, OneShotBehaviour\nfrom spade.message import Message\nfrom spade.template import Template\n\n\nclass Desk(Agent):\n    class Collect(CyclicBehaviour):\n        \"\"\"Keeps what it receives, to print it at the end.\"\"\"\n\n        def __init__(self, label):\n            super().__init__()\n            self.label = label\n            self.got = []\n\n        async def run(self):\n            msg = await self.receive(timeout=1)\n            if msg:\n                self.got.append(msg.body)\n\n    async def setup(self):\n        self.orders = self.Collect(\"orders\")\n        self.questions = self.Collect(\"questions\")\n        self.add_behaviour(self.orders, Template(metadata={\"performative\": \"request\"}))\n        self.add_behaviour(self.questions, Template(metadata={\"performative\": \"query-ref\"}))\n        self.others = self.Collect(\"others\")\n        self.add_behaviour(self.others)   # TODO: only what nobody else wants\n\n\nclass Customer(Agent):\n    class Write(OneShotBehaviour):\n        async def run(self):\n            for performative, body in [(\"request\", \"two coffees\"), (\"query-ref\", \"opening hours?\"),\n                                       (\"inform\", \"I am outside\"), (\"request\", \"the bill\")]:\n                msg = Message(to=\"desk@localhost\", body=body)\n                msg.set_metadata(\"performative\", performative)\n                await self.send(msg)\n            await self.agent.stop()\n\n    async def setup(self):\n        self.add_behaviour(self.Write())\n\n\nasync def main():\n    desk = Desk(\"desk@localhost\", \"secret\")\n    customer = Customer(\"customer@localhost\", \"secret\")\n    await spade.start_agents([desk, customer], barrier=True)\n    await spade.wait_until_finished(customer)\n    await asyncio.sleep(0.5)            # the last messages reach their behaviours\n    await desk.stop()\n\n    for behaviour in (desk.orders, desk.questions, desk.others):\n        print(f\"{behaviour.label}: {behaviour.got}\")\n    for event in desk.events.list(kinds=[\"message.unmatched\"]):\n        print(\"unmatched:\", event.message.body)\n\n\nif __name__ == \"__main__\":\n    spade.run(main(), embedded_xmpp_server=True)\n",
+        "solution": "import asyncio\n\nimport spade\nfrom spade.agent import Agent\nfrom spade.behaviour import CyclicBehaviour, OneShotBehaviour\nfrom spade.message import Message\nfrom spade.template import Template\n\n\nclass Desk(Agent):\n    class Collect(CyclicBehaviour):\n        \"\"\"Keeps what it receives, to print it at the end.\"\"\"\n\n        def __init__(self, label):\n            super().__init__()\n            self.label = label\n            self.got = []\n\n        async def run(self):\n            msg = await self.receive(timeout=1)\n            if msg:\n                self.got.append(msg.body)\n\n    async def setup(self):\n        self.orders = self.Collect(\"orders\")\n        self.questions = self.Collect(\"questions\")\n        self.add_behaviour(self.orders, Template(metadata={\"performative\": \"request\"}))\n        self.add_behaviour(self.questions, Template(metadata={\"performative\": \"query-ref\"}))\n        self.others = self.Collect(\"others\")\n        wanted = Template(metadata={\"performative\": \"request\"}) | Template(metadata={\"performative\": \"query-ref\"})\n        self.add_behaviour(self.others, ~wanted)   # what nobody else wants\n\n\nclass Customer(Agent):\n    class Write(OneShotBehaviour):\n        async def run(self):\n            for performative, body in [(\"request\", \"two coffees\"), (\"query-ref\", \"opening hours?\"),\n                                       (\"inform\", \"I am outside\"), (\"request\", \"the bill\")]:\n                msg = Message(to=\"desk@localhost\", body=body)\n                msg.set_metadata(\"performative\", performative)\n                await self.send(msg)\n            await self.agent.stop()\n\n    async def setup(self):\n        self.add_behaviour(self.Write())\n\n\nasync def main():\n    desk = Desk(\"desk@localhost\", \"secret\")\n    customer = Customer(\"customer@localhost\", \"secret\")\n    await spade.start_agents([desk, customer], barrier=True)\n    await spade.wait_until_finished(customer)\n    await asyncio.sleep(0.5)            # the last messages reach their behaviours\n    await desk.stop()\n\n    for behaviour in (desk.orders, desk.questions, desk.others):\n        print(f\"{behaviour.label}: {behaviour.got}\")\n    for event in desk.events.list(kinds=[\"message.unmatched\"]):\n        print(\"unmatched:\", event.message.body)\n\n\nif __name__ == \"__main__\":\n    spade.run(main(), embedded_xmpp_server=True)\n",
+        "expected": [
+            "orders: ['two coffees', 'the bill']",
+            "questions: ['opening hours?']",
+            "others: ['I am outside']"
+        ],
+        "checks": [
+            {
+                "pattern": "~",
+                "message": "use the negation of a template (~)."
+            }
+        ],
+        "hint": "Combine the two templates with | and negate the result with ~."
+    },
+    {
+        "type": "choice",
+        "id": "two",
+        "prompt": "An agent has a behaviour with the template <code>performative=request</code> and another with <code>sender=boss@localhost</code>. The boss sends a request. Who gets it?",
+        "options": [
+            "The behaviour that was added first.",
+            "Both: each one gets its own copy.",
+            "Neither: a message must match exactly one template.",
+            "The more specific template."
+        ],
+        "answer": 1,
+        "explain": "Every behaviour whose template matches gets the message. If only one of them should, make the templates exclusive, e.g. <code>request &amp; ~boss</code> for the first one.",
+        "hint": "SPADE checks every behaviour, not until the first match."
+    },
+    {
+        "type": "choice",
+        "id": "late",
+        "prompt": "A message arrives at 10:00:00, and the behaviour whose template matches it is added at 10:00:01. What happens to the message?",
+        "options": [
+            "It waits in the agent and is given to the behaviour when it is added.",
+            "It is dropped at 10:00:00: no behaviour matched it then.",
+            "The XMPP server sends it again later.",
+            "It goes to the first behaviour of the agent."
+        ],
+        "answer": 1,
+        "explain": "Messages are routed when they arrive, to the behaviours that exist then. That is one reason for barriers, and for adding behaviours in <code>setup()</code>, before the agent can receive anything.",
+        "hint": "Is there a mailbox of the agent, or only mailboxes of its behaviours?"
+    }
+];
+---
+
+<LearnLayout
+    slug={slug}
+    course="advanced"
+    description="How SPADE routes an incoming message: every behaviour whose template matches gets it, a behaviour without template gets everything, unmatched messages are dropped with a warning, and templates combined with &, | and ~."
+>
+    <StepPlayer captions={captions}>
+        <svg class="ln-scene" viewBox="0 0 640 250" role="img" aria-label="Animation: an incoming message is checked against the template of each behaviour and copied into every mailbox that matches.">
+
+            <g class="ln-sc-agent" transform="translate(80 125)" style="--c:#f59e0b"><circle r="24" /><text class="ln-sc-glyph" y="9">♠</text><text class="ln-sc-label" y="44">customer</text></g>
+            <rect class="l37-env" x="150" y="112" width="44" height="28" rx="4" />
+            <g>
+                <rect class="ln-sc-box" x="400" y="30" width="200" height="46" rx="8" /><text class="ln-sc-note" x="500" y="50">orders</text><text class="ln-sc-note" x="500" y="67">performative=request</text>
+                <rect class="ln-sc-box" x="400" y="102" width="200" height="46" rx="8" /><text class="ln-sc-note" x="500" y="122">questions</text><text class="ln-sc-note" x="500" y="139">performative=query-ref</text>
+                <rect class="ln-sc-box ln-sv ln-s3" x="400" y="174" width="200" height="46" rx="8" /><text class="ln-sc-note ln-sv ln-s3" x="500" y="194">log</text><text class="ln-sc-note ln-sv ln-s3" x="500" y="211">no template: anything</text>
+            </g>
+            <g class="ln-sv ln-s1"><text class="ln-sc-note" x="290" y="100">request · "two coffees"</text><text class="ln-sc-note" x="290" y="160">match?  match?</text></g>
+            <g class="ln-sv ln-s2"><line class="ln-sc-link" x1="200" y1="125" x2="398" y2="55" /><text class="ln-sc-note" x="290" y="160">orders ✓ · questions ✗</text></g>
+            <g class="ln-sv ln-s3"><line class="ln-sc-link" x1="200" y1="125" x2="398" y2="55" /><line class="ln-sc-link" x1="200" y1="125" x2="398" y2="196" /><text class="ln-sc-note" x="290" y="232">two copies</text></g>
+            <g class="ln-sv ln-s4"><text class="ln-sc-note" x="290" y="100">inform · "I am outside"</text><text class="l37-drop" x="290" y="160">✕ dropped</text><text class="ln-sc-note" x="290" y="232">message.unmatched</text></g>
+        </svg>
+    </StepPlayer>
+
+    <div class="ln-prose">
+        <p>
+            In the first course a behaviour received its messages and that was it. With several behaviours and
+            several kinds of message, the question is <em>where</em> each message goes. The rule is short:
+            <strong>an incoming message is copied to every behaviour whose template matches it.</strong>
+        </p>
+        <ul>
+            <li>Every behaviour that matches gets it: two templates that match means two copies, one in each mailbox.</li>
+            <li>A behaviour without a template matches <em>every</em> message, so it receives the messages of the others too.</li>
+            <li>If nothing matches, the message is dropped: SPADE logs <em>No behaviour matched for message</em>, publishes <code>message.unmatched</code>, and the web interface marks it.</li>
+            <li>Messages are not kept for later: a behaviour added afterwards does not get what arrived before it.</li>
+            <li>Each mailbox keeps its messages until its behaviour calls <code>receive()</code>; <code>mailbox_size()</code> tells you how many wait.</li>
+        </ul>
+
+        <h2>Templates that combine</h2>
+        <pre class="ln-code">{combineSnippet}</pre>
+    </div>
+
+    <LiveCodeRunner
+        filename="desk.py"
+        code={exampleCode}
+        runCommand="uv run desk.py"
+        agents={[
+    {
+        "id": "customer",
+        "label": "customer@localhost",
+        "icon": "person",
+        "color": "#f59e0b"
+    },
+    {
+        "id": "desk",
+        "label": "desk@localhost",
+        "icon": "shop",
+        "color": "#2f6bff"
+    }
+]}
+        trace={exampleTrace}
+    />
+
+    <div class="ln-prose">
+        <p>
+            The desk only expects requests and questions, so the <code>inform</code> is dropped. Nobody notices
+            unless they look: that is why the bus keeps the unmatched messages and the web interface warns about
+            them. When a conversation goes quiet for no reason, look there first.
+        </p>
+        <pre class="ln-code">{lostSnippet}</pre>
+
+        <div class="ln-callout">
+            <i class="bi bi-lightbulb"></i>
+            <p>
+                <strong>Key idea</strong>
+                Templates do not choose <em>one</em> behaviour: they decide, for each behaviour, whether it gets a copy. Design them so that each message has exactly the owners you want.
+            </p>
+        </div>
+
+        <div class="ln-callout" style="--c: #f59e0b">
+            <i class="bi bi-exclamation-triangle"></i>
+            <p>
+                <strong>Watch out</strong>
+                A behaviour without a template is a catch-all: it gets a copy of everything. If it does not read them all, its mailbox grows for ever. Give it a template, even a negated one.
+            </p>
+        </div>
+    </div>
+
+    <Challenges slug={slug} items={challenges} />
+</LearnLayout>
+
+<style is:global>
+    .l37-env {
+        fill: color-mix(in srgb, #f59e0b 25%, transparent);
+        stroke: #f59e0b;
+        stroke-width: 2;
+    }
+
+    .ln-scene text.l37-drop {
+        fill: var(--ln-bad);
+        font-weight: 700;
+        text-anchor: middle;
+    }
+</style>

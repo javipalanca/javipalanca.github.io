@@ -1,0 +1,258 @@
+---
+import LearnLayout from '../../../layouts/LearnLayout.astro';
+import StepPlayer from '../../../components/learn/StepPlayer.astro';
+import Challenges from '../../../components/learn/Challenges.astro';
+import type { Challenge } from '../../../components/learn/Challenges.astro';
+import LiveCodeRunner from '../../../components/LiveCodeRunner.astro';
+import type { TraceStep } from '../../../components/LiveCodeRunner.astro';
+
+const slug = 'own-web-app';
+
+const captions: string[] = [
+    "An agent already serves pages to look inside it, under <code>/spade</code>. The same web server can serve <strong>your application</strong> too.",
+    "<strong>Routes and controllers.</strong> <code>add_get</code> and <code>add_post</code> link a path to a coroutine of the agent: it reads and changes the agent's data.",
+    "<strong>Three kinds of answer.</strong> With a template, the page is rendered with the dict it returns; with <code>None</code>, the dict goes as JSON; with <code>raw=True</code>, your own response.",
+    "<strong>Side by side.</strong> Your application at <code>/</code>, the inspection pages at <code>/spade</code>. With a token, only <code>/spade</code> asks for it."
+];
+
+const routesSnippet = "async def setup(self):\n    self.web.add_get(\"/\", self.index, \"station.html\")           # a page, with its template\n    self.web.add_get(\"/api/readings\", self.readings_api, None)  # None: a JSON answer\n    self.web.add_post(\"/threshold\", self.set_threshold, None)  # a form\n    self.web.add_static(\"/static\", HERE / \"static\")            # styles, scripts, images\n    self.web.add_menu_entry(\"Weather station\", \"/\", \"activity\")";
+
+const templateSnippet = "<h1>Weather station</h1>\n<p>Served by <strong>{{ agent.jid }}</strong> · <a href=\"/spade/\">look inside the agent</a></p>\n<span id=\"temperature\">{{ temperature }}</span> °C\n<form method=\"post\" action=\"/threshold\">\n  <input type=\"number\" name=\"threshold\" step=\"0.5\" value=\"{{ threshold }}\"> <button>Save</button>\n</form>\n<script src=\"/static/station.js\"></script>";
+
+const startSnippet = "await station.start()\nstation.web.start(hostname=\"localhost\", port=10000, templates_path=HERE / \"templates\")";
+
+const adminSnippet = "async def admin(self, request):\n    if not self.web.auth.allowed(request):          # the token of /spade, for one page of yours\n        raise web.HTTPFound(\"/spade/login?next=/admin\")\n    return {...}";
+
+const exampleCode = "import html\n\nfrom aiohttp import ClientSession, web\n\nimport spade\nfrom spade.agent import Agent\nfrom spade.behaviour import CyclicBehaviour, OneShotBehaviour\nfrom spade.message import Message\n\n\nclass Board(Agent):\n    \"\"\"A notice board: other agents post notes by message, people read them on the web.\"\"\"\n\n    class Collect(CyclicBehaviour):\n        async def run(self):\n            msg = await self.receive(timeout=10)\n            if msg:\n                self.agent.notes.append(f\"{msg.sender.user}: {msg.body}\")\n\n    async def setup(self):\n        self.notes = []\n        self.add_behaviour(self.Collect())\n        self.web.add_get(\"/\", self.page, None, raw=True)        # your page, at /\n        self.web.add_get(\"/api/notes\", self.notes_api, None)    # JSON\n        self.web.add_post(\"/notes\", self.add_note, None)        # a form\n\n    async def page(self, request):\n        items = \"\".join(f\"<li>{html.escape(note)}</li>\" for note in self.notes)\n        return web.Response(text=f\"<h1>Notice board</h1><ul>{items}</ul>\", content_type=\"text/html\")\n\n    async def notes_api(self, request):\n        return {\"notes\": self.notes}\n\n    async def add_note(self, request):\n        form = await request.post()\n        note = form.get(\"note\", \"\").strip()\n        if not note:\n            raise web.HTTPBadRequest(text=\"Write something\")\n        self.notes.append(f\"web: {note}\")\n        raise web.HTTPFound(\"/\")\n\n\nclass Reporter(Agent):\n    class Post(OneShotBehaviour):\n        async def run(self):\n            await self.send(Message(to=\"board@localhost\", body=\"the printer is fixed\"))\n            await self.agent.stop()\n\n    async def setup(self):\n        self.add_behaviour(self.Post())\n\n\nasync def main():\n    board = Board(\"board@localhost\", \"secret\")\n    reporter = Reporter(\"reporter@localhost\", \"secret\")\n    await spade.start_agents([board, reporter], barrier=True)\n    board.web.start(hostname=\"localhost\", port=10000)\n    await spade.wait_until_finished(reporter)\n\n    async with ClientSession() as http:\n        async with http.post(\"http://localhost:10000/notes\", data={\"note\": \"coffee at 11\"}) as answer:\n            print(\"POST /notes ->\", answer.status, answer.url.path)    # followed the redirect to /\n        async with http.get(\"http://localhost:10000/api/notes\") as answer:\n            print(\"GET /api/notes ->\", await answer.json())\n        async with http.get(\"http://localhost:10000/spade/api/agent\") as answer:\n            print(\"GET /spade/api/agent ->\", answer.status)            # the inspection pages are still there\n\n    await board.stop()\n\n\nif __name__ == \"__main__\":\n    spade.run(main(), embedded_xmpp_server=True)\n";
+
+const exampleTrace: TraceStep[] = [
+    {
+        "kind": "cmd",
+        "text": "uv run board.py"
+    },
+    {
+        "kind": "sys",
+        "text": "board and reporter begin together"
+    },
+    {
+        "kind": "msg",
+        "dir": "in",
+        "text": "the printer is fixed ← reporter"
+    },
+    {
+        "kind": "info",
+        "text": "POST /notes · note=coffee at 11 → 302 to /"
+    },
+    {
+        "kind": "print",
+        "text": "POST /notes -> 200 /"
+    },
+    {
+        "kind": "print",
+        "text": "GET /api/notes -> {'notes': ['reporter: the printer is fixed', 'web: coffee at 11']}"
+    },
+    {
+        "kind": "print",
+        "text": "GET /spade/api/agent -> 200"
+    }
+];
+
+const challenges: Challenge[] = [
+    {
+        "type": "code",
+        "id": "latest",
+        "prompt": "The board shows every note it has ever received. Change the controller <code>notes_api</code> so that it returns only <strong>the last three notes, newest first</strong>. The program tests it by calling it, as you would in a test.",
+        "filename": "board.py",
+        "command": "uv run board.py",
+        "starter": "from spade.agent import Agent\n\n\nclass Board(Agent):\n    async def setup(self):\n        self.notes = []\n        self.web.add_get(\"/api/notes\", self.notes_api, None)\n\n    async def notes_api(self, request):\n        return {\"notes\": self.notes}\n\n\nasync def main():\n    board = Board(\"board@localhost\", \"secret\")\n    board.notes = [\"a\", \"b\", \"c\", \"d\", \"e\"]\n    # a controller is a coroutine: test it by calling it\n    print(await board.notes_api(None))\n\n\nif __name__ == \"__main__\":\n    import spade\n    spade.run(main())\n",
+        "solution": "from spade.agent import Agent\n\n\nclass Board(Agent):\n    async def setup(self):\n        self.notes = []\n        self.web.add_get(\"/api/notes\", self.notes_api, None)\n\n    async def notes_api(self, request):\n        # the newest note first, and only the last three\n        return {\"notes\": self.notes[::-1][:3]}\n\n\nasync def main():\n    board = Board(\"board@localhost\", \"secret\")\n    board.notes = [\"a\", \"b\", \"c\", \"d\", \"e\"]\n    # a controller is a coroutine: test it by calling it\n    print(await board.notes_api(None))\n\n\nif __name__ == \"__main__\":\n    import spade\n    spade.run(main())\n",
+        "expected": [
+            "{'notes': ['e', 'd', 'c']}"
+        ],
+        "hint": "self.notes[::-1] reverses the list, and [:3] keeps the first three of it."
+    },
+    {
+        "type": "code",
+        "id": "static",
+        "prompt": "The shop does not even start: <code>add_static</code> raises <code>ValueError</code>. Serve the styles and scripts of the folder <code>static</code> under <strong>/static</strong> instead.",
+        "filename": "shop.py",
+        "command": "uv run shop.py",
+        "starter": "import spade\nfrom spade.agent import Agent\n\n\nclass Shop(Agent):\n    async def setup(self):\n        self.web.add_get(\"/\", self.page, \"shop.html\")\n        self.web.add_static(\"/\", \"static\")   # styles and scripts\n\n    async def page(self, request):\n        return {\"products\": [\"tea\", \"coffee\"]}\n\n\nasync def main():\n    shop = Shop(\"shop@localhost\", \"secret\")\n    await shop.start()\n    shop.web.start(hostname=\"localhost\", port=10000)\n    print(\"shop open:\", await shop.page(None))\n    await shop.stop()\n\n\nif __name__ == \"__main__\":\n    spade.run(main(), embedded_xmpp_server=True)\n",
+        "solution": "import spade\nfrom spade.agent import Agent\n\n\nclass Shop(Agent):\n    async def setup(self):\n        self.web.add_get(\"/\", self.page, \"shop.html\")\n        self.web.add_static(\"/static\", \"static\")   # styles and scripts, at /static/...\n\n    async def page(self, request):\n        return {\"products\": [\"tea\", \"coffee\"]}\n\n\nasync def main():\n    shop = Shop(\"shop@localhost\", \"secret\")\n    await shop.start()\n    shop.web.start(hostname=\"localhost\", port=10000)\n    print(\"shop open:\", await shop.page(None))\n    await shop.stop()\n\n\nif __name__ == \"__main__\":\n    spade.run(main(), embedded_xmpp_server=True)\n",
+        "expected": [
+            "shop open: {'products': ['tea', 'coffee']}"
+        ],
+        "checks": [
+            {
+                "pattern": "add_static\\(\\s*[\"']/static[\"']",
+                "message": "serve the files under /static."
+            }
+        ],
+        "hint": "At / the files would take every path, your pages and those of the agent: give them a prefix."
+    },
+    {
+        "type": "choice",
+        "id": "token",
+        "prompt": "The station is started with <code>station.web.start(port=10000, token=\"s3cret\")</code>. A visitor without the token opens <code>/</code> and then <code>/spade/</code>. What do they get?",
+        "options": [
+            "Both ask for the token.",
+            "The page of the station at <code>/</code>; <code>/spade/</code> asks for the token.",
+            "Both open: the token only protects the JSON API.",
+            "<code>/</code> asks for the token and <code>/spade/</code> opens."
+        ],
+        "answer": 1,
+        "explain": "In the web interface of an agent, the token protects <code>/spade</code> (its pages, API and extensions). Every other path is your application, and it decides for itself: <code>self.web.auth.allowed(request)</code> checks the same token if a page of yours needs it.",
+        "hint": "The token guards what is inside the agent, not what the agent offers."
+    }
+];
+---
+
+<LearnLayout
+    slug={slug}
+    course="advanced"
+    description="Serve your own web application from a SPADE agent, at / or any path, next to the inspection pages at /spade: routes and controllers, Jinja templates, static files, forms, a live page, the access token and tests."
+>
+    <StepPlayer captions={captions}>
+        <svg class="ln-scene" viewBox="0 0 640 250" role="img" aria-label="Animation: one web server of an agent serves the user's application at / and the inspection pages at /spade.">
+
+            <g class="ln-sc-agent" transform="translate(320 125)">
+                <circle r="30" /><text class="ln-sc-glyph" y="11">♠</text><text class="ln-sc-label" y="50">board@localhost</text>
+            </g>
+            <g class="ln-sv ln-s1">
+                <rect class="ln-sc-box" x="430" y="95" width="170" height="60" rx="10" />
+                <text class="ln-sc-label" x="515" y="122">/spade</text>
+                <text class="ln-sc-note" x="515" y="142">inspect the agent</text>
+                <text class="ln-sc-note" x="160" y="125">/ … ?</text>
+            </g>
+            <g class="ln-sv ln-s2">
+                <text class="l34-route" x="40" y="70">GET  /            → page()</text>
+                <text class="l34-route" x="40" y="100">GET  /api/notes  → notes_api()</text>
+                <text class="l34-route" x="40" y="130">POST /notes      → add_note()</text>
+                <line class="ln-sc-link" x1="272" y1="112" x2="290" y2="120" />
+                <text class="ln-sc-note" x="320" y="215">controllers are methods of the agent: self.notes</text>
+            </g>
+            <g class="ln-sv ln-s3">
+                <rect class="ln-sc-box" x="30" y="60" width="200" height="40" rx="8" /><text class="ln-sc-note" x="130" y="85">"page.html" → HTML</text>
+                <rect class="ln-sc-box" x="30" y="110" width="200" height="40" rx="8" /><text class="ln-sc-note" x="130" y="135">None → JSON</text>
+                <rect class="ln-sc-box" x="30" y="160" width="200" height="40" rx="8" /><text class="ln-sc-note" x="130" y="185">raw=True → your Response</text>
+            </g>
+            <g class="ln-sv ln-s4">
+                <rect class="l34-app" x="40" y="80" width="200" height="90" rx="10" />
+                <text class="ln-sc-label" x="140" y="115">/ · your app</text>
+                <text class="ln-sc-note" x="140" y="140">public</text>
+                <rect class="ln-sc-box" x="430" y="80" width="170" height="90" rx="10" />
+                <text class="ln-sc-label" x="515" y="115">/spade 🔒</text>
+                <text class="ln-sc-note" x="515" y="140">token</text>
+                <text class="ln-sc-note" x="320" y="225">one web server · one port · agent.web.start(port=10000)</text>
+            </g>
+        </svg>
+    </StepPlayer>
+
+    <div class="ln-prose">
+        <p>
+            In the first course you opened the web interface to look inside your agents. That is one use of the
+            agent's web server; the other is to serve <strong>your own application</strong>: the pages, the API and
+            the files that the <em>users</em> of your system see. Both live in the same server, on the same port.
+        </p>
+
+        <h2>Routes and controllers</h2>
+        <p>
+            Each path has a <strong>controller</strong>: a coroutine that receives the request and returns the data
+            of the answer. Make them methods of the agent and they reach its data with <code>self</code>. Add the
+            routes in <code>setup()</code>, before the web server starts:
+        </p>
+        <pre class="ln-code">{routesSnippet}</pre>
+
+        <h2>Pages, files and forms</h2>
+        <p>
+            A page is a <a href="https://jinja.palletsprojects.com">Jinja2</a> template, rendered with the dict of
+            the controller (plus <code>agent</code> and <code>request</code>). It is your own HTML, with your own
+            styles; values are escaped, so a message cannot inject HTML in it:
+        </p>
+        <pre class="ln-code">{templateSnippet}</pre>
+        <p>
+            <code>add_static("/static", folder)</code> serves styles and scripts (the prefix cannot be
+            <code>/</code> or <code>/spade</code>). A form posts to a controller that reads
+            <code>await request.post()</code> and answers with <code>raise web.HTTPFound("/")</code>, or
+            <code>HTTPBadRequest</code> when the data is wrong. For a live page, a few lines of JavaScript ask a JSON
+            route every couple of seconds. Start it all with:
+        </p>
+        <pre class="ln-code">{startSnippet}</pre>
+    </div>
+
+    <LiveCodeRunner
+        filename="board.py"
+        code={exampleCode}
+        runCommand="uv run board.py"
+        agents={[
+    {
+        "id": "board",
+        "label": "board@localhost",
+        "icon": "window",
+        "color": "#10b981"
+    },
+    {
+        "id": "reporter",
+        "label": "reporter@localhost",
+        "icon": "person",
+        "color": "#2f6bff"
+    }
+]}
+        trace={exampleTrace}
+    />
+
+    <div class="ln-prose">
+        <p>
+            The board gets notes from two sides: by message, from other agents, and by a form, from people. Both
+            land in <code>self.notes</code>, which the page and the JSON route read. The agent works the same
+            whether someone looks at the page or not. The example uses <code>raw=True</code> to stay in one file;
+            in a real application, keep the HTML in a template.
+        </p>
+
+        <h2>The token and your application</h2>
+        <p>
+            With <code>agent.web.start(token=...)</code> only <code>/spade</code> asks for the token: your
+            application stays public. If one page of yours must be private, check the same token in its controller:
+        </p>
+        <pre class="ln-code">{adminSnippet}</pre>
+        <p>
+            Your <code>POST</code> routes are yours to protect: SPADE's own API checks that requests come from its
+            pages, but your controllers decide for themselves. And to test them, call them: a controller is a
+            coroutine (or use <code>pytest-aiohttp</code> with <code>agent.web.app</code> for real requests).
+        </p>
+
+        <div class="ln-callout">
+            <i class="bi bi-lightbulb"></i>
+            <p>
+                <strong>Key idea</strong>
+                One web server, two audiences: <code>/spade</code> for whoever develops the agents, every other path for whoever uses them.
+            </p>
+        </div>
+
+        <div class="ln-callout" style="--c: #f59e0b">
+            <i class="bi bi-exclamation-triangle"></i>
+            <p>
+                <strong>Watch out</strong>
+                Controllers run in the event loop of the agent, like behaviours. Keep them short: a blocking call in a controller freezes the page <em>and</em> the agent.
+            </p>
+        </div>
+    </div>
+
+    <Challenges slug={slug} items={challenges} />
+</LearnLayout>
+
+<style is:global>
+    .ln-scene text.l34-route {
+        text-anchor: start;
+        font-family: var(--bs-font-monospace, monospace);
+        font-size: 12px;
+        fill: var(--ln-text);
+        white-space: pre;
+    }
+
+    .l34-app {
+        fill: color-mix(in srgb, #10b981 14%, transparent);
+        stroke: #10b981;
+        stroke-width: 2;
+    }
+</style>

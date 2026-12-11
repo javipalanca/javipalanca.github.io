@@ -1,0 +1,249 @@
+---
+import LearnLayout from '../../../layouts/LearnLayout.astro';
+import StepPlayer from '../../../components/learn/StepPlayer.astro';
+import Challenges from '../../../components/learn/Challenges.astro';
+import type { Challenge } from '../../../components/learn/Challenges.astro';
+import LiveCodeRunner from '../../../components/LiveCodeRunner.astro';
+import type { TraceStep } from '../../../components/LiveCodeRunner.astro';
+
+const slug = 'bdi-and-python';
+
+const captions: string[] = [
+    "AgentSpeak decides <em>what</em> to do; Python is good at <em>doing</em> it: reading sensors, calling services, computing.",
+    "<strong>Functions.</strong> <code>.reading(T)</code> runs a Python function and binds its result to <code>T</code>. Actions, like <code>.heater(on)</code>, just do something.",
+    "<strong>Perceptions.</strong> From Python, <code>set_belief()</code> tells the agent what it perceives, and its <code>+belief</code> plans react. A Python list becomes an AgentSpeak list.",
+    "<strong>Failures.</strong> A subgoal with no plan makes its intention fail. The agent drops that intention, publishes the failure and goes on with the rest."
+];
+
+const actionsSnippet = "import agentspeak\n\n\nclass Thermostat(BDIAgent):\n    def add_custom_actions(self, actions):\n        @actions.add_function(\".reading\", ())           # .reading(T): T = the result\n        def _reading():\n            return self.sensor\n\n        @actions.add(\".heater\", 1)                       # .heater(on): an action\n        def _heater(agent, term, intention):\n            state = agentspeak.grounded(term.args[0], intention.scope)\n            print(\"heater\", state)\n            yield                                        # it succeeded";
+
+const beliefSnippet = "agent.bdi.set_belief(\"window\", \"kitchen\", \"open\")    # window(kitchen, open), source percept\nagent.bdi.set_belief(\"rooms\", [\"kitchen\", \"hall\"])   # rooms([kitchen, hall])\nagent.bdi.remove_belief(\"window\", \"kitchen\", \"open\")\nagent.bdi.get_belief(\"window\")                       # 'window(kitchen, open)'\nagent.bdi.get_beliefs()                              # every belief, as text";
+
+const exampleCode = "import asyncio\nimport tempfile\nfrom pathlib import Path\n\nimport agentspeak\n\nimport spade\nfrom spade_bdi.bdi import BDIAgent\n\nPROGRAM = \"\"\"\n!check.\n\n+!check <-\n    .reading(T);                       // a Python function: T is its result\n    !react(T).\n\n+!react(T) : T > 24 <- .heater(off).\n+!react(T) : T < 18 <- .heater(on).\n+!react(T) <- .print(\"comfortable at\", T).\n\n+rooms(Rooms) <- !visit(Rooms).                    // a Python list arrives as a list\n+!visit([Room|Rest]) <- .print(\"checking\", Room); !visit(Rest).\n+!visit([]) <- .print(\"all rooms checked\").\n\n+window(Room, open) <- .print(\"window open in\", Room); !ventilate(Room).\n\"\"\"\n\n\nclass Thermostat(BDIAgent):\n    def add_custom_actions(self, actions):\n        @actions.add_function(\".reading\", ())\n        def _reading():\n            return self.sensor                         # a function: returns a value\n\n        @actions.add(\".heater\", 1)\n        def _heater(agent, term, intention):\n            state = agentspeak.grounded(term.args[0], intention.scope)\n            print(\"heater\", state)                     # an action: does something\n            yield\n\n\nasync def main():\n    asl = Path(tempfile.mkdtemp()) / \"thermostat.asl\"\n    asl.write_text(PROGRAM)\n    agent = Thermostat(\"thermostat@localhost\", \"secret\", str(asl))\n    agent.sensor = 16\n    await agent.start()\n    await asyncio.sleep(0.5)\n\n    # what the agent perceives, from Python\n    agent.bdi.set_belief(\"rooms\", [\"kitchen\", \"hall\"])\n    await asyncio.sleep(0.5)\n    agent.bdi.set_belief(\"window\", \"kitchen\", \"open\")       # !ventilate has no plan\n    await asyncio.sleep(0.5)\n    agent.bdi.set_belief(\"window\", \"kitchen\", \"closed\")     # replaces window(kitchen, open)\n    await asyncio.sleep(0.5)\n    print(\"window:\", agent.bdi.get_belief(\"window\"))\n\n    failed = agent.events.list(kinds=[\"bdi.goal.failed\", \"bdi.intention.failed\"])\n    print(\"failed:\", [event.kind for event in failed])\n    await agent.stop()\n\n\nif __name__ == \"__main__\":\n    spade.run(main(), embedded_xmpp_server=True)\n";
+
+const exampleTrace: TraceStep[] = [
+    {
+        "kind": "cmd",
+        "text": "uv run thermostat.py"
+    },
+    {
+        "kind": "info",
+        "text": ".reading(T) → 16"
+    },
+    {
+        "kind": "print",
+        "text": "heater on"
+    },
+    {
+        "kind": "sys",
+        "text": "set_belief(\"rooms\", [\"kitchen\", \"hall\"])"
+    },
+    {
+        "kind": "print",
+        "text": "thermostat@localhost checking kitchen"
+    },
+    {
+        "kind": "print",
+        "text": "thermostat@localhost checking hall"
+    },
+    {
+        "kind": "print",
+        "text": "thermostat@localhost all rooms checked"
+    },
+    {
+        "kind": "sys",
+        "text": "set_belief(\"window\", \"kitchen\", \"open\")"
+    },
+    {
+        "kind": "print",
+        "text": "thermostat@localhost window open in kitchen"
+    },
+    {
+        "kind": "info",
+        "text": "thermostat.asl:16:56: error: no applicable plan for +!ventilate/1"
+    },
+    {
+        "kind": "print",
+        "text": "window: window(kitchen, closed)"
+    },
+    {
+        "kind": "print",
+        "text": "failed: ['bdi.goal.failed', 'bdi.intention.failed']"
+    }
+];
+
+const challenges: Challenge[] = [
+    {
+        "type": "code",
+        "id": "tax",
+        "prompt": "The shop's program calls <code>.with_tax(P, Total)</code>, but the agent does not know that function. <strong>Add it in <code>add_custom_actions</code></strong>: the price plus 21%, rounded, so that it prints <code>total 121</code>.",
+        "filename": "shop.py",
+        "command": "uv run shop.py",
+        "starter": "import asyncio\nfrom pathlib import Path\n\nimport spade\nfrom spade_bdi.bdi import BDIAgent\n\nPath(\"shop.asl\").write_text(\"\"\"\nprice(100).\n!quote.\n\n+!quote : price(P) <-\n    .with_tax(P, Total);\n    .print(\"total\", Total).\n\"\"\")\n\n\nclass Shop(BDIAgent):\n    def add_custom_actions(self, actions):\n        pass   # .with_tax(Price, Total): Total is the price plus 21%, rounded\n\n\nasync def main():\n    shop = Shop(\"shop@localhost\", \"secret\", \"shop.asl\")\n    await shop.start()\n    await asyncio.sleep(1)\n    await shop.stop()\n\n\nif __name__ == \"__main__\":\n    spade.run(main(), embedded_xmpp_server=True)\n",
+        "solution": "import asyncio\nfrom pathlib import Path\n\nimport spade\nfrom spade_bdi.bdi import BDIAgent\n\nPath(\"shop.asl\").write_text(\"\"\"\nprice(100).\n!quote.\n\n+!quote : price(P) <-\n    .with_tax(P, Total);\n    .print(\"total\", Total).\n\"\"\")\n\n\nclass Shop(BDIAgent):\n    def add_custom_actions(self, actions):\n        @actions.add_function(\".with_tax\", (int,))\n        def _with_tax(price):\n            return round(price * 1.21)\n\n\nasync def main():\n    shop = Shop(\"shop@localhost\", \"secret\", \"shop.asl\")\n    await shop.start()\n    await asyncio.sleep(1)\n    await shop.stop()\n\n\nif __name__ == \"__main__\":\n    spade.run(main(), embedded_xmpp_server=True)\n",
+        "expected": [
+            "shop@localhost total 121"
+        ],
+        "checks": [
+            {
+                "pattern": "add_function\\(\\s*[\"']\\.with_tax",
+                "message": "register .with_tax with actions.add_function."
+            }
+        ],
+        "hint": "@actions.add_function(\".with_tax\", (int,)) on a function that returns round(price * 1.21)."
+    },
+    {
+        "type": "choice",
+        "id": "action",
+        "prompt": "A custom action <code>.open_door</code> checks that the door is not locked and, if it is locked, returns without <code>yield</code>. What happens to the plan that called it?",
+        "options": [
+            "It goes on with the next step.",
+            "It fails: the action failed, so the plan does too.",
+            "It waits until the door is unlocked.",
+            "The agent stops."
+        ],
+        "answer": 1,
+        "explain": "An action succeeds by yielding. Returning without it is how an action fails on purpose, and the intention fails with it (<code>bdi.intention.failed</code>).",
+        "hint": "How does an action say that it succeeded?"
+    },
+    {
+        "type": "choice",
+        "id": "failure",
+        "prompt": "An agent has two intentions running: one is trading, the other one reaches <code>!ventilate(kitchen)</code>, a goal with no plan. What happens?",
+        "options": [
+            "The whole agent stops reasoning.",
+            "The behaviour of the agent crashes and is restarted.",
+            "The intention with <code>!ventilate</code> is dropped and the error is logged; trading goes on.",
+            "The goal waits until a plan for it is added."
+        ],
+        "answer": 2,
+        "explain": "Since SPADE-BDI 0.4 a failed intention is dropped on its own, like Jason does when there is no recovery plan, and <code>bdi.goal.failed</code> and <code>bdi.intention.failed</code> say why. The other intentions are not affected.",
+        "hint": "One failure should not stop an agent."
+    }
+];
+---
+
+<LearnLayout
+    slug={slug}
+    course="advanced"
+    description="Mix AgentSpeak and Python in SPADE-BDI: custom functions and actions with add_custom_actions, perceptions with set_belief (also Python lists as AgentSpeak lists), processing lists by recursion, and what happens when an intention fails."
+>
+    <StepPlayer captions={captions}>
+        <svg class="ln-scene" viewBox="0 0 640 250" role="img" aria-label="Animation: AgentSpeak plans call Python functions and actions, and Python code sets the beliefs the plans react to.">
+
+            <rect class="ln-sc-box" x="40" y="40" width="250" height="170" rx="12" />
+            <text class="ln-sc-label" x="165" y="30">thermostat.asl</text>
+            <rect class="ln-sc-box" x="350" y="40" width="250" height="170" rx="12" />
+            <text class="ln-sc-label" x="475" y="30">Python</text>
+            <g class="ln-sv ln-s1"><text class="ln-sc-note" x="165" y="125">what to do</text><text class="ln-sc-note" x="475" y="125">how to do it</text></g>
+            <g class="ln-sv ln-s2">
+                <text class="l41-code" x="60" y="90">.reading(T)</text><text class="l41-code" x="60" y="150">.heater(on)</text>
+                <line class="ln-sc-link" x1="170" y1="86" x2="360" y2="86" /><text class="l41-code" x="370" y="80">return self.sensor</text>
+                <line class="ln-sc-link" x1="170" y1="146" x2="360" y2="146" /><text class="l41-code" x="370" y="140">print("heater", state)</text>
+            </g>
+            <g class="ln-sv ln-s3">
+                <text class="l41-code" x="370" y="90">set_belief("rooms",</text><text class="l41-code" x="370" y="108">  ["kitchen", "hall"])</text>
+                <line class="ln-sc-link" x1="360" y1="100" x2="290" y2="100" />
+                <text class="l41-code" x="60" y="100">+rooms([kitchen, hall])</text><text class="l41-code" x="60" y="130">!visit([Room|Rest])</text>
+            </g>
+            <g class="ln-sv ln-s4">
+                <text class="l41-code" x="60" y="90">!ventilate(kitchen)</text><text class="l41-bad" x="165" y="125">✕ no applicable plan</text>
+                <text class="ln-sc-note" x="475" y="110">bdi.goal.failed</text><text class="ln-sc-note" x="475" y="130">bdi.intention.failed</text>
+                <text class="ln-sc-note" x="320" y="235">the other intentions go on</text>
+            </g>
+        </svg>
+    </StepPlayer>
+
+    <div class="ln-prose">
+        <p>
+            The first course kept Python and AgentSpeak apart: Python set beliefs, the program reasoned. Real
+            agents need both to work together, in both directions.
+        </p>
+
+        <h2>From AgentSpeak to Python: functions and actions</h2>
+        <pre class="ln-code">{actionsSnippet}</pre>
+        <p>
+            A <strong>function</strong> (<code>add_function(name, types)</code>) receives values and returns one: in
+            AgentSpeak it has one more argument, unified with the result. An <strong>action</strong>
+            (<code>add(name, arity)</code>) is a generator that receives the term and the intention; it yields once
+            when it succeeds, and if it ends without yielding, it fails, and so does its plan. Both are defined
+            inside a method of the agent, so they can use it (<code>self</code>).
+        </p>
+
+        <h2>From Python to AgentSpeak: perceptions</h2>
+        <pre class="ln-code">{beliefSnippet}</pre>
+        <p>
+            <code>set_belief</code> replaces the beliefs with the same name and number of arguments, so it is the
+            right call for a value that changes (a temperature, the state of a window). Strings become atoms,
+            and lists and tuples become AgentSpeak lists.
+        </p>
+    </div>
+
+    <LiveCodeRunner
+        filename="thermostat.py"
+        code={exampleCode}
+        runCommand="uv run thermostat.py"
+        agents={[
+    {
+        "id": "python",
+        "label": "Python: sensor, heater",
+        "icon": "cpu",
+        "color": "#2f6bff"
+    },
+    {
+        "id": "thermostat",
+        "label": "thermostat@localhost",
+        "icon": "lightbulb",
+        "color": "#ec4899"
+    }
+]}
+        trace={exampleTrace}
+    />
+
+    <div class="ln-prose">
+        <p>
+            The list of rooms is walked the AgentSpeak way: split it into its head and its tail
+            (<code>[Room|Rest]</code>), handle the head, and achieve the same goal with the tail until it is empty.
+            To change a list kept as a belief, remove the old belief and add the new one
+            (<code>-rooms(L); +rooms([R|L])</code>): <code>-+</code> does not replace beliefs whose arguments are lists.
+        </p>
+        <p>
+            The window plan asks for <code>!ventilate</code>, which has no plan. Only that intention fails: it is
+            dropped, the error is logged with its line, two events are published, and the agent keeps reasoning, as
+            the last <code>set_belief</code> shows.
+        </p>
+
+        <div class="ln-callout">
+            <i class="bi bi-lightbulb"></i>
+            <p>
+                <strong>Key idea</strong>
+                Let AgentSpeak choose and Python act: functions and actions for what the plans need from the world, <code>set_belief</code> for what the world tells the agent.
+            </p>
+        </div>
+
+        <div class="ln-callout" style="--c: #f59e0b">
+            <i class="bi bi-exclamation-triangle"></i>
+            <p>
+                <strong>Watch out</strong>
+                An action that returns without <code>yield</code> has failed, and its plan with it. Always <code>yield</code> once when the action did its job.
+            </p>
+        </div>
+    </div>
+
+    <Challenges slug={slug} items={challenges} />
+</LearnLayout>
+
+<style is:global>
+    .ln-scene text.l41-code {
+        text-anchor: start;
+        font-family: var(--bs-font-monospace, monospace);
+        font-size: 12px;
+        fill: var(--ln-text);
+    }
+
+    .ln-scene text.l41-bad {
+        fill: var(--ln-bad);
+        font-size: 12px;
+        text-anchor: middle;
+    }
+</style>

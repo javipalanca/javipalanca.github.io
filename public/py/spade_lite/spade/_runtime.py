@@ -17,6 +17,7 @@ class _Runtime:
         self.tasks = set()  # behaviour tasks
         self.subscriptions = set()  # (watcher, target): watcher sees target's presence
         self.pubsub = {}  # (service, node) -> {"items": [...], "subscribers": set()}
+        self.files = {}  # url -> bytes: the HTTP upload service of the "server"
         self.user_file = None
 
 
@@ -41,6 +42,8 @@ async def wait_until_finished(agents):
 async def start_agents(agents, barrier=False, timeout=None):
     """Start several agents. With barrier=True their behaviours begin together,
     once every agent has started, so none writes to an agent that is not there yet."""
+    from .barrier import Barrier
+
     if not isinstance(agents, list):
         agents = [agents]
     if not barrier:
@@ -49,11 +52,13 @@ async def start_agents(agents, barrier=False, timeout=None):
         for agent in agents:
             await agent.start()
         return
-    for agent in agents:
-        agent.waiting_at_barrier = True
-    await asyncio.gather(*(agent.start() for agent in agents))
-    for agent in agents:
-        agent._begin()
+    together = Barrier(
+        "start_agents:" + ",".join(sorted(agent.jid.bare for agent in agents)),
+        [agent.jid for agent in agents],
+        timeout=timeout,
+    )
+    await asyncio.gather(*(agent.start(barrier=together) for agent in agents))
+    await together.wait()
 
 
 def deliver(message):

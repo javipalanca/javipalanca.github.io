@@ -1,0 +1,274 @@
+---
+import LearnLayout from '../../../layouts/LearnLayout.astro';
+import StepPlayer from '../../../components/learn/StepPlayer.astro';
+import Challenges from '../../../components/learn/Challenges.astro';
+import type { Challenge } from '../../../components/learn/Challenges.astro';
+import LiveCodeRunner from '../../../components/LiveCodeRunner.astro';
+import type { TraceStep } from '../../../components/LiveCodeRunner.astro';
+
+const slug = 'llm-inspector';
+
+const captions: string[] = [
+    "An LLM agent gets a question. What it does next happens inside it: you only see the answer.",
+    "<strong>Each step is an event.</strong> The message, each call to the model, each tool with its arguments and result, and the answer are <code>llm.*</code> events.",
+    "<strong>Tokens and cost.</strong> Every response of the model says how many tokens it used. <code>get_usage()</code> adds them up, per conversation or in total.",
+    "<strong>The inspector.</strong> The web page of the agent, at <code>/spade/ext/llm/</code>, shows each conversation step by step, what the LLM sees, and the questions waiting for a person."
+];
+
+const startSnippet = "shop = LLMAgent(\"shop@localhost\", \"secret\", provider=provider, tools=[stock])\nawait shop.start()\nshop.web.start(hostname=\"localhost\", port=10000)\n# http://localhost:10000/spade/ext/llm/";
+
+const subscribeSnippet = "with shop.events.subscribe([\"llm.model.response\"]) as responses:\n    async for event in responses:\n        data = event.data\n        print(event.data[\"conversation\"], data[\"input_tokens\"], data[\"output_tokens\"], data[\"cost\"])";
+
+const usageSnippet = "usage = shop.get_usage()            # all the conversations\nusage = shop.get_usage(\"c1\")        # one of them\nprint(usage.llm_calls, usage.input_tokens, usage.output_tokens, usage.total_tokens, usage.cost)";
+
+const exampleCode = "import asyncio\n\nimport spade\nfrom spade.agent import Agent\nfrom spade.behaviour import OneShotBehaviour\nfrom spade.message import Message\nfrom spade_llm import LLMAgent, ScriptedProvider, tool, tool_call\n\n\n@tool\ndef stock(product: str) -> str:\n    \"\"\"How many units of a product are in stock.\"\"\"\n    return {\"chairs\": \"12 units\"}.get(product, \"none\")\n\n\ndef detail(event):\n    data = event.data\n    if event.kind == \"llm.tool.call\":\n        return f\"{data['tool']} {data['arguments']}\"\n    if event.kind == \"llm.tool.result\":\n        return f\"{data['tool']} -> {data['result']}\"\n    if event.kind == \"llm.model.response\":\n        return f\"{data['input_tokens']} tokens in, {data['output_tokens']} out\"\n    if event.kind == \"llm.conversation\":\n        return data[\"state\"]\n    return \"\"\n\n\nclass Ask(OneShotBehaviour):\n    async def run(self):\n        msg = Message(to=\"shop@localhost\", body=\"Do you have chairs?\", thread=\"c1\")\n        msg.set_metadata(\"message_type\", \"llm\")\n        await self.send(msg)\n        reply = await self.receive(timeout=10)\n        print(\"answer:\", reply.body)\n\n\nasync def main():\n    provider = ScriptedProvider([tool_call(\"stock\", product=\"chairs\"), \"Yes: 12 chairs in stock.\"])\n    shop = LLMAgent(\"shop@localhost\", \"secret\", provider=provider, tools=[stock])\n    customer = Agent(\"customer@localhost\", \"secret\")\n    await spade.start_agents([shop, customer], barrier=True)\n\n    customer.add_behaviour(Ask())   # one question, then the answer\n    await asyncio.sleep(2)\n\n    for event in shop.events.list(kinds=[\"llm\"]):\n        print(f\"{event.kind:20} {detail(event)}\")\n    usage = shop.get_usage()\n    print(\"llm calls:\", usage.llm_calls, \"· tokens:\", usage.total_tokens)\n    await shop.stop()\n    await customer.stop()\n\n\nif __name__ == \"__main__\":\n    spade.run(main(), embedded_xmpp_server=True)\n";
+
+const exampleTrace: TraceStep[] = [
+    {
+        "kind": "cmd",
+        "text": "uv run shop_events.py"
+    },
+    {
+        "kind": "msg",
+        "dir": "out",
+        "text": "llm · Do you have chairs?"
+    },
+    {
+        "kind": "info",
+        "text": "the model asks for stock(product='chairs')"
+    },
+    {
+        "kind": "msg",
+        "dir": "in",
+        "text": "llm · Yes: 12 chairs in stock."
+    },
+    {
+        "kind": "print",
+        "text": "answer: Yes: 12 chairs in stock."
+    },
+    {
+        "kind": "print",
+        "text": "llm.message          "
+    },
+    {
+        "kind": "print",
+        "text": "llm.conversation     active"
+    },
+    {
+        "kind": "print",
+        "text": "llm.model.request    "
+    },
+    {
+        "kind": "print",
+        "text": "llm.model.response   4 tokens in, 0 out"
+    },
+    {
+        "kind": "print",
+        "text": "llm.tool.call        stock {\"product\": \"chairs\"}"
+    },
+    {
+        "kind": "print",
+        "text": "llm.tool.result      stock -> 12 units"
+    },
+    {
+        "kind": "print",
+        "text": "llm.model.request    "
+    },
+    {
+        "kind": "print",
+        "text": "llm.model.response   6 tokens in, 5 out"
+    },
+    {
+        "kind": "print",
+        "text": "llm.response         "
+    },
+    {
+        "kind": "print",
+        "text": "llm calls: 2 · tokens: 15"
+    }
+];
+
+const challenges: Challenge[] = [
+    {
+        "type": "code",
+        "id": "calls",
+        "prompt": "The shop answers a question about chairs and tables. <strong>Print how many tools the LLM called</strong>: count only the calls, not their results.",
+        "filename": "shop_events.py",
+        "command": "uv run shop_events.py",
+        "starter": "import asyncio\n\nimport spade\nfrom spade.agent import Agent\nfrom spade.behaviour import OneShotBehaviour\nfrom spade.message import Message\nfrom spade_llm import LLMAgent, ScriptedProvider, tool, tool_call\n\n\n@tool\ndef stock(product: str) -> str:\n    \"\"\"How many units of a product are in stock.\"\"\"\n    return {\"chairs\": \"12 units\"}.get(product, \"none\")\n\n\ndef detail(event):\n    data = event.data\n    if event.kind == \"llm.tool.call\":\n        return f\"{data['tool']} {data['arguments']}\"\n    if event.kind == \"llm.tool.result\":\n        return f\"{data['tool']} -> {data['result']}\"\n    if event.kind == \"llm.model.response\":\n        return f\"{data['input_tokens']} tokens in, {data['output_tokens']} out\"\n    if event.kind == \"llm.conversation\":\n        return data[\"state\"]\n    return \"\"\n\n\nclass Ask(OneShotBehaviour):\n    async def run(self):\n        msg = Message(to=\"shop@localhost\", body=\"Do you have chairs and tables?\", thread=\"c1\")\n        msg.set_metadata(\"message_type\", \"llm\")\n        await self.send(msg)\n        reply = await self.receive(timeout=10)\n        print(\"answer:\", reply.body)\n\n\nasync def main():\n    provider = ScriptedProvider([\n        [tool_call(\"stock\", product=\"chairs\"), tool_call(\"stock\", product=\"tables\")],\n        \"12 chairs, and no tables.\",\n    ])\n    shop = LLMAgent(\"shop@localhost\", \"secret\", provider=provider, tools=[stock])\n    customer = Agent(\"customer@localhost\", \"secret\")\n    await spade.start_agents([shop, customer], barrier=True)\n\n    customer.add_behaviour(Ask())   # one question, then the answer\n    await asyncio.sleep(2)\n\n    calls = shop.events.list(kinds=[\"llm.tool\"])   # TODO: only the calls of tools\n    print(\"tool calls:\", len(calls))\n    await shop.stop()\n    await customer.stop()\n\n\nif __name__ == \"__main__\":\n    spade.run(main(), embedded_xmpp_server=True)\n",
+        "solution": "import asyncio\n\nimport spade\nfrom spade.agent import Agent\nfrom spade.behaviour import OneShotBehaviour\nfrom spade.message import Message\nfrom spade_llm import LLMAgent, ScriptedProvider, tool, tool_call\n\n\n@tool\ndef stock(product: str) -> str:\n    \"\"\"How many units of a product are in stock.\"\"\"\n    return {\"chairs\": \"12 units\"}.get(product, \"none\")\n\n\ndef detail(event):\n    data = event.data\n    if event.kind == \"llm.tool.call\":\n        return f\"{data['tool']} {data['arguments']}\"\n    if event.kind == \"llm.tool.result\":\n        return f\"{data['tool']} -> {data['result']}\"\n    if event.kind == \"llm.model.response\":\n        return f\"{data['input_tokens']} tokens in, {data['output_tokens']} out\"\n    if event.kind == \"llm.conversation\":\n        return data[\"state\"]\n    return \"\"\n\n\nclass Ask(OneShotBehaviour):\n    async def run(self):\n        msg = Message(to=\"shop@localhost\", body=\"Do you have chairs and tables?\", thread=\"c1\")\n        msg.set_metadata(\"message_type\", \"llm\")\n        await self.send(msg)\n        reply = await self.receive(timeout=10)\n        print(\"answer:\", reply.body)\n\n\nasync def main():\n    provider = ScriptedProvider([\n        [tool_call(\"stock\", product=\"chairs\"), tool_call(\"stock\", product=\"tables\")],\n        \"12 chairs, and no tables.\",\n    ])\n    shop = LLMAgent(\"shop@localhost\", \"secret\", provider=provider, tools=[stock])\n    customer = Agent(\"customer@localhost\", \"secret\")\n    await spade.start_agents([shop, customer], barrier=True)\n\n    customer.add_behaviour(Ask())   # one question, then the answer\n    await asyncio.sleep(2)\n\n    calls = shop.events.list(kinds=[\"llm.tool.call\"])\n    print(\"tool calls:\", len(calls))\n    await shop.stop()\n    await customer.stop()\n\n\nif __name__ == \"__main__\":\n    spade.run(main(), embedded_xmpp_server=True)\n",
+        "expected": [
+            "answer: 12 chairs, and no tables.",
+            "tool calls: 2"
+        ],
+        "checks": [
+            {
+                "pattern": "llm\\.tool\\.call",
+                "message": "list only the events of the kind llm.tool.call."
+            }
+        ],
+        "hint": "A kind selects that kind and the ones below it: <code>llm.tool</code> is both the calls and the results."
+    },
+    {
+        "type": "choice",
+        "id": "two-calls",
+        "prompt": "A question that needs one tool shows <strong>two</strong> <code>llm.model.request</code> events. Why?",
+        "options": [
+            "The agent retried a call that failed.",
+            "The first call asks for the tool; the second writes the answer with its result.",
+            "One call is the input guardrail and the other the answer.",
+            "The inspector publishes each event twice."
+        ],
+        "answer": 1,
+        "explain": "The model cannot run the tool: it asks for it, the agent runs it, and the model is called again with the result. Each call has its own tokens and time.",
+        "hint": "Who runs the tool: the model or the agent?"
+    },
+    {
+        "type": "choice",
+        "id": "cost",
+        "prompt": "The inspector of an agent that uses a local model with Ollama shows tokens but a cost of 0. Why?",
+        "options": [
+            "The cost is only counted after the conversation ends.",
+            "The cost comes from the price list of LiteLLM, which has no price for a local model.",
+            "Ollama does not report tokens.",
+            "The cost needs OpenTelemetry."
+        ],
+        "answer": 1,
+        "explain": "Tokens come from the response of the model; the cost is estimated from a list of prices. A model with no price there costs 0 for SPADE-LLM, but its tokens are still counted.",
+        "hint": "Where could SPADE-LLM read the price of a model?"
+    }
+];
+---
+
+<LearnLayout
+    slug={slug}
+    course="advanced"
+    description="Look inside an LLM agent: the LLM inspector of the web interface, the llm.* events of each conversation (model calls, tools, guardrails, questions, answers), and the tokens and cost with get_usage."
+>
+    <StepPlayer captions={captions}>
+        <svg class="ln-scene" viewBox="0 0 640 250" role="img" aria-label="Animation: a message reaches an LLM agent, which calls the model, runs a tool and answers; each step becomes an llm event, with its tokens.">
+
+            <g class="ln-sc-agent" transform="translate(90 125)" style="--c:#f59e0b"><circle r="28" /><text class="ln-sc-glyph" y="10">☺</text><text class="ln-sc-label" y="50">customer</text></g>
+            <g class="ln-sc-agent" transform="translate(320 125)" style="--c:#8b5cf6"><circle r="32" /><text class="ln-sc-glyph" y="11">✦</text><text class="ln-sc-label" y="54">shop (LLM)</text></g>
+            <g class="ln-sc-box-g"><rect class="ln-sc-box" x="470" y="40" width="150" height="40" rx="8" /><text class="ln-sc-note" x="545" y="65">model</text></g>
+            <g class="ln-sc-box-g"><rect class="ln-sc-box" x="470" y="170" width="150" height="40" rx="8" /><text class="ln-sc-note" x="545" y="195">stock(product)</text></g>
+            <path class="ln-sc-link" d="M 122 125 L 284 125" />
+            <g class="ln-sv ln-s1"><text class="ln-sc-note" x="200" y="112">Do you have chairs?</text><text class="ln-sc-note" x="320" y="215">?</text></g>
+            <g class="ln-sv ln-s2">
+                <text class="l43-ev" x="200" y="40">llm.message</text>
+                <text class="l43-ev" x="400" y="40">llm.model.request</text>
+                <text class="l43-ev" x="400" y="235">llm.tool.call · llm.tool.result</text>
+                <text class="l43-ev" x="200" y="112">llm.response</text>
+            </g>
+            <g class="ln-sv ln-s3"><text class="ln-sc-note" x="545" y="105">4 in · 0 out</text><text class="ln-sc-note" x="545" y="125">6 in · 5 out</text><text class="ln-sc-label" x="320" y="215">get_usage() → 15 tokens</text></g>
+            <g class="ln-sv ln-s4"><rect class="ln-sc-box" x="150" y="20" width="340" height="60" rx="8" /><text class="ln-sc-label" x="320" y="45">/spade/ext/llm/</text><text class="ln-sc-note" x="320" y="66">conversations · context · tokens · questions</text></g>
+        </svg>
+    </StepPlayer>
+
+    <div class="ln-prose">
+        <p>
+            In the first course an LLM agent answered, called tools and asked people. When an answer is wrong,
+            the question is <em>why</em>: what did the model see, which tool did it call, with which arguments,
+            and what did the tool return? With SPADE 4.3, an <code>LLMAgent</code> publishes all of that on the
+            event bus of the agent, and its web interface shows it.
+        </p>
+
+        <h2>The LLM inspector</h2>
+        <pre class="ln-code">{startSnippet}</pre>
+        <p>
+            The inspector shows the <strong>model</strong> and the system prompt, the <strong>tools</strong> with
+            their schema and how many times they were called, the guardrails and hooks, and each
+            <strong>conversation step by step</strong>: the messages, the calls to the model with their tokens,
+            cost and time, the tools with their arguments and results, the guardrails that blocked a text, the
+            handoffs and the answers. The <strong>Context</strong> button shows what the LLM sees. The questions
+            of tools waiting for a person can be answered from the page.
+        </p>
+
+        <h2>The events behind it</h2>
+        <p>
+            The inspector is built on <code>agent.events</code>, the bus of the first lesson. These are the kinds
+            an <code>LLMBehaviour</code> publishes, each with the <code>conversation</code> it belongs to:
+            <code>llm.message</code>, <code>llm.model.request</code>, <code>llm.model.response</code>,
+            <code>llm.model.error</code>, <code>llm.tool.call</code>, <code>llm.tool.result</code>,
+            <code>llm.guardrail</code>, <code>llm.interrupt</code>, <code>llm.interrupt.answered</code>,
+            <code>llm.handoff</code>, <code>llm.response</code> and <code>llm.conversation</code>.
+        </p>
+        <p>
+            The example runs without an API key: a <code>ScriptedProvider</code> plays the model, with answers
+            written in advance (here, first a call to a tool and then the text). It is also the way to test LLM
+            agents.
+        </p>
+    </div>
+
+    <LiveCodeRunner
+        filename="shop_events.py"
+        code={exampleCode}
+        runCommand="uv run shop_events.py"
+        agents={[
+    {
+        "id": "customer",
+        "label": "customer@localhost",
+        "icon": "person",
+        "color": "#f59e0b"
+    },
+    {
+        "id": "shop",
+        "label": "shop@localhost",
+        "icon": "stars",
+        "color": "#8b5cf6"
+    }
+]}
+        trace={exampleTrace}
+    />
+
+    <div class="ln-prose">
+        <p>
+            One question was <strong>two calls to the model</strong>: the first asked for the tool, the second
+            wrote the answer with the result of the tool. That is why a tool makes an answer slower and more
+            expensive, and why the inspector shows each call with its time.
+        </p>
+
+        <h2>Tokens and cost</h2>
+        <pre class="ln-code">{usageSnippet}</pre>
+        <p>
+            Each <code>llm.model.response</code> carries <code>input_tokens</code>, <code>output_tokens</code> and
+            <code>cost</code>, in US dollars from the price list of LiteLLM (0 when the price of the model is not
+            known, as with a local model). The <code>ScriptedProvider</code> estimates one token per word. To act
+            on them as they happen, for example to stop a conversation that spends too much, subscribe:
+        </p>
+        <pre class="ln-code">{subscribeSnippet}</pre>
+        <p>
+            With OpenTelemetry (the lesson before), each answered message is a trace, its events carry its
+            <code>trace_id</code>, and <code>agent.web.start(trace_url="http://localhost:16686/trace/&#123;trace_id&#125;")</code>
+            turns the traces of each conversation into links to Jaeger, Tempo, Langfuse or Phoenix.
+            <code>trace=False</code> in the agent turns the events and the inspector off.
+        </p>
+
+        <div class="ln-callout">
+            <i class="bi bi-lightbulb"></i>
+            <p>
+                <strong>Key idea</strong>
+                Every step of an LLM agent is an <code>llm.*</code> event: read them in the inspector, in your code, or in a tracing tool.
+            </p>
+        </div>
+
+        <div class="ln-callout" style="--c: #f59e0b">
+            <i class="bi bi-exclamation-triangle"></i>
+            <p>
+                <strong>Watch out</strong>
+                The inspector shows the conversations, and lets you answer questions as the person who was asked. Keep the web interface on <code>localhost</code>, or protect it with its token.
+            </p>
+        </div>
+    </div>
+
+    <Challenges slug={slug} items={challenges} />
+</LearnLayout>
+
+<style is:global>
+    .ln-scene text.l43-ev {
+        fill: #8b5cf6;
+        font-family: ui-monospace, monospace;
+        font-size: 12px;
+        text-anchor: middle;
+    }
+</style>

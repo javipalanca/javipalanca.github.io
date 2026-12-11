@@ -1,0 +1,411 @@
+---
+import LearnLayout from '../../../layouts/LearnLayout.astro';
+import StepPlayer from '../../../components/learn/StepPlayer.astro';
+import Challenges from '../../../components/learn/Challenges.astro';
+import type { Challenge } from '../../../components/learn/Challenges.astro';
+import LiveCodeRunner from '../../../components/LiveCodeRunner.astro';
+import type { TraceStep } from '../../../components/LiveCodeRunner.astro';
+
+const slug = 'barriers';
+const out = (text: string): TraceStep => ({ kind: 'print', text });
+
+const captions = [
+    'The buyer starts first and asks both sellers for a price at once. The sellers are still connecting: the questions are lost, and nobody says so.',
+    '<strong>A barrier.</strong> Each agent connects and runs its <code>setup()</code>, but its behaviours wait at the barrier until every agent of it has arrived.',
+    '<strong>Released together.</strong> When the last one arrives, all their behaviours begin at once: nobody writes to an agent that is not there yet.',
+    '<strong>Across programs.</strong> A <code>spade.Barrier</code> with a name and the JIDs works between processes and machines: the agents tell each other with a directed presence.',
+];
+
+const agents = [
+    { x: 110, label: 'buyer', c: '#2f6bff' },
+    { x: 320, label: 'seller1', c: '#10b981' },
+    { x: 530, label: 'seller2', c: '#f59e0b' },
+];
+
+const sameSnippet = `await spade.start_agents([buyer, seller1, seller2], barrier=True)
+# here the behaviours of all of them have begun
+
+await spade.start_agents(agents, barrier=True, timeout=30)   # or BarrierTimeout`;
+
+const distSnippet = `# the same name and JIDs in every program
+barrier = spade.Barrier("market", ["buyer@server", "seller1@server", "seller2@server"], timeout=60)
+
+await seller1.start(barrier=barrier)   # returns after setup(): start several, one after another
+await barrier.wait()                   # until they have begun (or BarrierTimeout)`;
+
+const exampleCode = `import spade
+from spade.agent import Agent
+from spade.behaviour import OneShotBehaviour
+from spade.message import Message
+
+
+class Buyer(Agent):
+    class CallForProposals(OneShotBehaviour):
+        async def run(self):
+            for seller in self.agent.sellers:
+                await self.send(Message(to=seller, body="price of tea?"))
+            for _ in self.agent.sellers:
+                offer = await self.receive(timeout=2)
+                print("offer:", offer.body if offer else None)
+            await self.agent.stop()
+
+    async def setup(self):
+        self.add_behaviour(self.CallForProposals())
+
+
+class Seller(Agent):
+    class Answer(OneShotBehaviour):
+        async def run(self):
+            msg = await self.receive(timeout=5)
+            if msg:
+                reply = msg.make_reply()
+                reply.body = f"{self.agent.name}: {self.agent.price} €"
+                await self.send(reply)
+
+    async def setup(self):
+        self.add_behaviour(self.Answer())
+
+
+async def main():
+    buyer = Buyer("buyer@localhost", "secret")
+    buyer.sellers = ["seller1@localhost", "seller2@localhost"]
+    seller1 = Seller("seller1@localhost", "secret")
+    seller1.price = 3
+    seller2 = Seller("seller2@localhost", "secret")
+    seller2.price = 4
+
+    await spade.start_agents([buyer, seller1, seller2], barrier=True)
+    await spade.wait_until_finished(buyer)
+    await seller1.stop()
+    await seller2.stop()
+
+    for event in buyer.events.list(kinds=["barrier"]):
+        print(event.kind, event.data.get("missing", ""))
+
+
+if __name__ == "__main__":
+    spade.run(main(), embedded_xmpp_server=True)`;
+
+const exampleTrace: TraceStep[] = [
+    { kind: 'cmd', text: 'uv run market.py' },
+    { kind: 'sys', text: 'buyer, seller1 and seller2 wait at the barrier' },
+    { kind: 'sys', text: 'barrier released · the behaviours begin' },
+    { kind: 'msg', dir: 'out', text: 'price of tea? → seller1, seller2' },
+    { kind: 'msg', dir: 'in', text: 'seller1: 3 €' },
+    out('offer: seller1: 3 €'),
+    { kind: 'msg', dir: 'in', text: 'seller2: 4 €' },
+    out('offer: seller2: 4 €'),
+    out("barrier.waiting ['seller1@localhost', 'seller2@localhost']"),
+    out("barrier.arrived ['seller1@localhost', 'seller2@localhost']"),
+    out("barrier.arrived ['seller2@localhost']"),
+    out('barrier.arrived []'),
+    out('barrier.released'),
+];
+
+const challenges: Challenge[] = [
+    {
+        type: 'code',
+        id: 'race',
+        prompt: 'Alice greets Bob as soon as she starts, but Bob prints <code>bob got: None</code>: <code>start_agents()</code> starts Alice first, and Bob is not connected yet when her message is sent. <strong>Make them begin together</strong>, without changing the agents.',
+        filename: 'greet.py',
+        command: 'uv run greet.py',
+        starter: `import spade
+from spade.agent import Agent
+from spade.behaviour import OneShotBehaviour
+from spade.message import Message
+
+
+class Alice(Agent):
+    class Hello(OneShotBehaviour):
+        async def run(self):
+            await self.send(Message(to="bob@localhost", body="hello"))
+
+    async def setup(self):
+        self.add_behaviour(self.Hello())
+
+
+class Bob(Agent):
+    class Listen(OneShotBehaviour):
+        async def run(self):
+            msg = await self.receive(timeout=2)
+            print("bob got:", msg.body if msg else None)
+            await self.agent.stop()
+
+    async def setup(self):
+        self.add_behaviour(self.Listen())
+
+
+async def main():
+    alice = Alice("alice@localhost", "secret")
+    bob = Bob("bob@localhost", "secret")
+    await spade.start_agents([alice, bob])
+    await spade.wait_until_finished(bob)
+    await alice.stop()
+
+
+if __name__ == "__main__":
+    spade.run(main(), embedded_xmpp_server=True)
+`,
+        solution: `import spade
+from spade.agent import Agent
+from spade.behaviour import OneShotBehaviour
+from spade.message import Message
+
+
+class Alice(Agent):
+    class Hello(OneShotBehaviour):
+        async def run(self):
+            await self.send(Message(to="bob@localhost", body="hello"))
+
+    async def setup(self):
+        self.add_behaviour(self.Hello())
+
+
+class Bob(Agent):
+    class Listen(OneShotBehaviour):
+        async def run(self):
+            msg = await self.receive(timeout=2)
+            print("bob got:", msg.body if msg else None)
+            await self.agent.stop()
+
+    async def setup(self):
+        self.add_behaviour(self.Listen())
+
+
+async def main():
+    alice = Alice("alice@localhost", "secret")
+    bob = Bob("bob@localhost", "secret")
+    await spade.start_agents([alice, bob], barrier=True)
+    await spade.wait_until_finished(bob)
+    await alice.stop()
+
+
+if __name__ == "__main__":
+    spade.run(main(), embedded_xmpp_server=True)
+`,
+        expected: ['bob got: hello'],
+        checks: [{ pattern: 'barrier\\s*=\\s*True', message: 'start both agents at a barrier, instead of changing their order or adding a sleep.' }],
+        hint: 'start_agents() takes barrier=True: their behaviours begin only when both agents have started.',
+    },
+    {
+        type: 'code',
+        id: 'timeout',
+        prompt: 'Three players should start the game together, but <code>green</code> never comes, and the barrier gives up after one second with a <code>BarrierTimeout</code> that crashes the program. <strong>Catch it and print who is missing</strong>: <code>missing: [\'green@localhost\']</code>.',
+        filename: 'game.py',
+        command: 'uv run game.py',
+        starter: `import spade
+from spade.agent import Agent
+from spade.behaviour import OneShotBehaviour
+
+
+class Player(Agent):
+    class Play(OneShotBehaviour):
+        async def run(self):
+            print(self.agent.name, "plays")
+
+    async def setup(self):
+        self.add_behaviour(self.Play())
+
+
+async def main():
+    game = spade.Barrier("game", ["red@localhost", "blue@localhost", "green@localhost"], timeout=1)
+    red = Player("red@localhost", "secret")
+    blue = Player("blue@localhost", "secret")
+    await red.start(barrier=game)
+    await blue.start(barrier=game)
+    # green never comes
+    await game.wait()
+
+
+if __name__ == "__main__":
+    spade.run(main(), embedded_xmpp_server=True)
+`,
+        solution: `import spade
+from spade.agent import Agent
+from spade.behaviour import OneShotBehaviour
+
+
+class Player(Agent):
+    class Play(OneShotBehaviour):
+        async def run(self):
+            print(self.agent.name, "plays")
+
+    async def setup(self):
+        self.add_behaviour(self.Play())
+
+
+async def main():
+    game = spade.Barrier("game", ["red@localhost", "blue@localhost", "green@localhost"], timeout=1)
+    red = Player("red@localhost", "secret")
+    blue = Player("blue@localhost", "secret")
+    await red.start(barrier=game)
+    await blue.start(barrier=game)
+    # green never comes
+    try:
+        await game.wait()
+    except spade.BarrierTimeout as error:
+        print("missing:", error.missing)
+
+
+if __name__ == "__main__":
+    spade.run(main(), embedded_xmpp_server=True)
+`,
+        expected: ["missing: ['green@localhost']"],
+        hint: 'Wrap await game.wait() in try/except spade.BarrierTimeout as error, and print error.missing.',
+    },
+    {
+        type: 'choice',
+        id: 'early',
+        prompt: 'Two programs share the barrier <code>market</code>. The agents of program A are released a moment before program B hears the last announcement, and a seller of A sends a message to the buyer of B, which is still waiting. What happens to the message?',
+        options: [
+            'It is lost, as without a barrier.',
+            'It is rejected by the XMPP server until the buyer is released.',
+            'It waits in the mailbox of the buyer\'s behaviour, which reads it as soon as it begins.',
+            'The barrier is broken and every agent is stopped.',
+        ],
+        answer: 2,
+        explain: 'While an agent waits at a barrier it is connected: what it receives is kept in the mailboxes of its behaviours (they just do not run yet). That is the whole point: the message would only be lost if the buyer were not connected at all.',
+        hint: 'Waiting at a barrier is not the same as not being started.',
+    },
+];
+---
+
+<LearnLayout
+    slug={slug}
+    course="advanced"
+    description="Start SPADE agents together with a barrier: start_agents(barrier=True) in one program, spade.Barrier across programs and machines, timeouts and the barrier events. With runnable Python challenges."
+>
+    <StepPlayer captions={captions}>
+        <svg class="ln-scene" viewBox="0 0 640 250" role="img" aria-label="Animation: three agents wait at a barrier and begin together when the last one arrives.">
+            <line class="l33-gate ln-sv ln-s2 ln-s3 ln-s4" x1="40" y1="150" x2="600" y2="150" />
+            <text class="ln-sc-note ln-sv ln-s2" x="320" y="172">barrier · 3 parties</text>
+            {agents.map((a, i) => (
+                <g class:list={['l33-agent', `l33-a${i}`]} style={`--c:${a.c}`}>
+                    <g transform={`translate(${a.x} 100)`}>
+                        <circle r="26" /><text class="ln-sc-glyph" y="10">♠</text><text class="ln-sc-label" y="46">{a.label}</text>
+                    </g>
+                </g>
+            ))}
+            <g class="ln-sv ln-s1">
+                <line class="ln-sc-link" x1="140" y1="100" x2="290" y2="100" />
+                <text class="l33-lost" x="300" y="70">✕ lost</text>
+                <text class="ln-sc-note" x="320" y="215">seller1 and seller2 are still connecting</text>
+            </g>
+            <g class="ln-sv ln-s2">
+                <text class="ln-sc-note" x="110" y="215">arrived · waits</text>
+                <text class="ln-sc-note" x="320" y="215">arrived · waits</text>
+                <text class="ln-sc-note" x="530" y="215">arrives last</text>
+            </g>
+            <g class="ln-sv ln-s3">
+                <text class="ln-sc-note" x="320" y="215">barrier.released → every behaviour begins</text>
+            </g>
+            <g class="ln-sv ln-s4">
+                <text class="ln-sc-note" x="320" y="200">&lt;presence to="seller2@server"&gt;&lt;barrier name="market"/&gt;</text>
+                <text class="ln-sc-note" x="320" y="222">program A · program B · machine C</text>
+            </g>
+        </svg>
+    </StepPlayer>
+
+    <div class="ln-prose">
+        <p>
+            The first course solved this by hand: start the agent that listens first. With three agents that
+            works; with a market of twenty, started from a loop or from several programs, it does not. Since SPADE
+            4.3 you can make the agents <strong>wait for each other</strong> instead.
+        </p>
+
+        <h2>Agents of the same program</h2>
+        <pre class="ln-code">{sameSnippet}</pre>
+        <p>
+            Each agent connects and runs its <code>setup()</code>; its behaviours wait until all of them have
+            started, then begin at once. The code of the agents does not change. With <code>timeout</code>, if
+            not all of them start in time, they are stopped and <code>BarrierTimeout</code> is raised; if one cannot
+            start at all (a wrong password), the others are stopped and you get its error.
+        </p>
+
+        <h2>Agents of several programs</h2>
+        <pre class="ln-code">{distSnippet}</pre>
+        <p>
+            Each agent sends a <em>directed presence</em> with a <code>&lt;barrier name="market"/&gt;</code> element
+            to the agents it has not heard yet, every <code>retry</code> seconds, and answers once to each agent
+            that tells it. A directed presence needs no subscription, so rosters do not change and it works with
+            any XMPP server. A late agent hears the others as they answer it.
+        </p>
+        <p>
+            While an agent waits it is connected: messages it receives stay in its behaviours' mailboxes, and
+            behaviours added meanwhile wait too. <code>agent.waiting_at_barrier</code> says whether it is waiting.
+            The bus publishes <code>barrier.waiting</code>, <code>barrier.arrived</code>,
+            <code>barrier.released</code> and <code>barrier.timeout</code>, and the view of the whole process has a
+            <strong>Barriers</strong> tab with who waits for whom.
+        </p>
+    </div>
+
+    <LiveCodeRunner
+        filename="market.py"
+        code={exampleCode}
+        runCommand="uv run market.py"
+        agents={[
+            { id: 'buyer', label: 'buyer@localhost', icon: 'cart', color: '#2f6bff' },
+            { id: 'sellers', label: 'seller1, seller2', icon: 'shop', color: '#10b981' },
+        ]}
+        trace={exampleTrace}
+    />
+
+    <div class="ln-prose">
+        <p>
+            The buyer's first action is to write to both sellers, which only works because nobody begins before
+            the sellers are connected. The events of the buyer tell the story: it waits for two, hears each one
+            arrive, and is released. In a real run the two sellers may arrive in either order.
+        </p>
+
+        <div class="ln-callout">
+            <i class="bi bi-lightbulb"></i>
+            <p>
+                <strong>Key idea</strong>
+                A barrier separates <em>connecting</em> from <em>beginning</em>. Agents connect when they can;
+                they begin when everyone they need is there.
+            </p>
+        </div>
+
+        <div class="ln-callout" style="--c: #f59e0b">
+            <i class="bi bi-exclamation-triangle"></i>
+            <p>
+                <strong>Watch out</strong>
+                <code>setup()</code> runs <em>before</em> the barrier. Sending messages from <code>setup()</code>
+                skips it: send them from a behaviour.
+            </p>
+        </div>
+    </div>
+
+    <Challenges slug={slug} items={challenges} />
+</LearnLayout>
+
+<style is:global>
+    .l33-gate {
+        stroke: #8b5cf6;
+        stroke-width: 3;
+        stroke-dasharray: 10 6;
+    }
+
+    .l33-agent {
+        transition: transform 0.6s ease, opacity 0.6s ease;
+    }
+
+    .ln-sp[data-step="1"] .l33-a1,
+    .ln-sp[data-step="1"] .l33-a2 {
+        opacity: 0.25;
+    }
+
+    .ln-sp[data-step="2"] .l33-a2 {
+        opacity: 0.45;
+    }
+
+    .ln-sp[data-step="3"] .l33-agent {
+        transform: translateY(-14px);
+    }
+
+    .ln-scene text.l33-lost {
+        fill: var(--ln-bad);
+        font-weight: 700;
+        font-size: 14px;
+    }
+</style>
