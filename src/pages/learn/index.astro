@@ -2,6 +2,7 @@
 import BaseLayout from '../../layouts/BaseLayout.astro';
 import Navbar from '../../components/Navbar.astro';
 import Footer from '../../components/Footer.astro';
+import CoursePicker from '../../components/learn/CoursePicker.astro';
 import { sections, totalLessons, firstLesson, totalAdvancedLessons, titleHtml, pad2 } from '../../data/learn';
 import '../../styles/learn.css';
 import '../../styles/learn-landing.css';
@@ -57,7 +58,7 @@ const faqs = [
             <div class="container">
                 <div class="row align-items-center g-5">
                     <div class="col-lg-6">
-                        <div class="lnh-kicker">Free course · {totalLessons} lessons · Interactive</div>
+                        <div class="lnh-kicker">Free courses · Interactive · Basic and advanced</div>
                         <h1 class="lnh-title">Learn <span>SPADE</span><br />from zero</h1>
                         <p class="lnh-sub">
                             Build multi-agent systems in Python, one short lesson at a time. Start with a single
@@ -90,6 +91,8 @@ const faqs = [
                 </div>
             </div>
         </section>
+
+        <CoursePicker current="basics" />
 
         <!-- How it works -->
         <section class="py-5 lnh-section">

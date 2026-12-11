@@ -1,0 +1,167 @@
+---
+// The two Learn courses, side by side, at the top of each course landing page.
+import { courses, totalLessons, totalAdvancedLessons, firstLesson, advancedLessons, lessonHref } from '../../data/learn';
+import type { Course } from '../../data/learn';
+
+interface Props {
+  current: Course['id'];
+}
+
+const { current } = Astro.props;
+const firstAdvanced = advancedLessons.find((l) => l.ready)!;
+
+const cards = [
+  {
+    id: 'basics',
+    level: 'Start here',
+    title: courses.basics.title,
+    lessons: totalLessons,
+    text: 'From zero: agents, behaviours, messages, presence, LLM agents, BDI and a real deployment.',
+    icon: 'rocket-takeoff',
+    href: courses.basics.base,
+    start: lessonHref('basics', firstLesson.slug),
+  },
+  {
+    id: 'advanced',
+    level: 'After the first course',
+    title: courses.advanced.title,
+    lessons: totalAdvancedLessons,
+    text: 'Inside your agents: events, web interface, logs and traces, barriers, plugins, advanced BDI and LLM.',
+    icon: 'mortarboard',
+    href: courses.advanced.base + '/',
+    start: lessonHref('advanced', firstAdvanced.slug),
+  },
+];
+---
+
+<section class="lnc" aria-label="The courses of Learn SPADE">
+    <div class="container">
+        <div class="lnc-grid">
+            {cards.map((card, i) => (
+                <a
+                    class:list={['lnc-card', { 'is-current': card.id === current }]}
+                    href={card.id === current ? card.start : card.href}
+                    aria-current={card.id === current ? 'page' : undefined}
+                >
+                    <span class="lnc-icon"><i class={`bi bi-${card.icon}`}></i></span>
+                    <span class="lnc-body">
+                        <span class="lnc-level">Course {i + 1} · {card.level}</span>
+                        <strong>{card.title} <span class="lnc-count">{card.lessons} lessons</span></strong>
+                        <span class="lnc-text">{card.text}</span>
+                    </span>
+                    <span class="lnc-go">
+                        {card.id === current ? <>You are here · start<i class="bi bi-arrow-right ms-1"></i></> : <>Open<i class="bi bi-arrow-right ms-1"></i></>}
+                    </span>
+                </a>
+            ))}
+        </div>
+    </div>
+</section>
+
+<style>
+    .lnc {
+        position: relative;
+        z-index: 2;
+        margin-top: -2.75rem;
+        padding-bottom: 0.5rem;
+        /* below the hero, the background of the next section */
+        background: linear-gradient(transparent 2.75rem, var(--ln-bg) 2.75rem);
+    }
+
+    .lnc-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 1rem;
+    }
+
+    .lnc-card {
+        display: flex;
+        align-items: flex-start;
+        gap: 1rem;
+        padding: 1.2rem 1.3rem;
+        border-radius: var(--radius-md, 16px);
+        border: 1px solid var(--ln-border);
+        background: var(--ln-card);
+        color: var(--ln-text);
+        text-decoration: none;
+        box-shadow: 0 12px 30px rgba(11, 18, 40, 0.12);
+        transition: border-color 0.15s, transform 0.15s;
+    }
+
+    .lnc-card:hover {
+        border-color: #2f6bff;
+        transform: translateY(-2px);
+        color: var(--ln-text);
+    }
+
+    .lnc-card.is-current {
+        border: 2px solid #2f6bff;
+    }
+
+    .lnc-icon {
+        flex: none;
+        width: 2.8rem;
+        height: 2.8rem;
+        border-radius: 12px;
+        display: grid;
+        place-items: center;
+        font-size: 1.3rem;
+        color: #fff;
+        background: linear-gradient(135deg, #2f6bff, #10b981);
+    }
+
+    .lnc-card:nth-child(2) .lnc-icon {
+        background: linear-gradient(135deg, #2f6bff, #8b5cf6);
+    }
+
+    .lnc-body {
+        display: grid;
+        gap: 0.2rem;
+        flex: 1;
+        min-width: 0;
+    }
+
+    .lnc-level {
+        font-size: 0.72rem;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: #2f6bff;
+    }
+
+    .lnc-body strong {
+        font-size: 1.1rem;
+        color: var(--ln-text);
+    }
+
+    .lnc-count {
+        font-size: 0.8rem;
+        font-weight: 600;
+        color: var(--ln-muted);
+        margin-left: 0.3rem;
+    }
+
+    .lnc-text {
+        font-size: 0.88rem;
+        color: var(--ln-muted);
+    }
+
+    .lnc-go {
+        flex: none;
+        align-self: center;
+        font-size: 0.85rem;
+        font-weight: 700;
+        color: #2f6bff;
+        white-space: nowrap;
+    }
+
+    @media (max-width: 991px) {
+        .lnc-grid {
+            grid-template-columns: 1fr;
+        }
+
+        .lnc-go {
+            display: none;
+        }
+    }
+</style>
