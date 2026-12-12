@@ -158,6 +158,10 @@ class Agent:
     def has_behaviour(self, behaviour):
         return behaviour in self.behaviours
 
+    def submit(self, coro):
+        """Run a coroutine as a task of the agent, without waiting for it."""
+        return asyncio.ensure_future(coro)
+
     def set(self, name, value):
         """Store a value in the agent's knowledge base."""
         self._values[name] = value

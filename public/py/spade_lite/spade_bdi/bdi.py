@@ -14,25 +14,32 @@ class BeliefNotInitiated(Exception):
 
 
 class _Actions:
-    """Where add_custom_actions() registers Python functions for AgentSpeak."""
+    """Where add_custom_actions() registers Python code for AgentSpeak."""
 
     def __init__(self):
         self.functions = {}
 
-    def add_function(self, name, types):
-        if not isinstance(types, (tuple, list)):
-            types = (types,)
+    def _register(self, kind, name, spec):
+        if kind != "action" and not isinstance(spec, (tuple, list)):
+            spec = (spec,)
 
         def decorator(function):
-            self.functions[name] = (function, tuple(types))
+            self.functions[name] = (kind, function, spec)
             return function
 
         return decorator
 
+    def add_function(self, name, types):
+        return self._register("function", name, types)
+
+    def add_predicate(self, name, types):
+        return self._register("predicate", name, types)
+
+    def add_procedure(self, name, types):
+        return self._register("procedure", name, types)
+
     def add(self, name, arity=None):
-        raise NotImplementedError(
-            "actions.add() is not available in the browser version; use actions.add_function()"
-        )
+        return self._register("action", name, arity)
 
 
 def _literal(name, args):

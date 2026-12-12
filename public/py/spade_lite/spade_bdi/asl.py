@@ -2,7 +2,8 @@
 
 Supported: initial beliefs and goals; plans triggered by +!goal, +belief and
 -belief; contexts with &, not and comparisons; bodies with .print, +b, -b,
-!goal, ?test, X = expression, .send and custom functions.
+!goal, ?test, X = expression, .send and custom functions, predicates,
+procedures and actions (also in a context).
 Not supported: rules, annotations, plan failure handling (-!goal), and
 returning values from a subgoal through an unbound variable.
 """
@@ -25,6 +26,16 @@ _TOKEN = re.compile(
 
 class AslError(Exception):
     pass
+
+
+class ActionFailed(AslError):
+    """A custom action, or a predicate, did not succeed."""
+
+
+class _Intention:
+    def __init__(self, scope):
+        self.scope = scope
+        self.stack = []
 
 
 class Var:
@@ -139,6 +150,9 @@ class Parser:
         return (sign, kind, head, context, body)
 
     def condition(self):
+        if self.kind() == "action":
+            name = self.next()
+            return ("action", name, self.arguments())
         if self.peek() == "not":
             self.next()
             return ("not", self.condition())
@@ -259,6 +273,25 @@ def unify(a, b, env):
     return env if a == b and isinstance(a, str) == isinstance(b, str) else None
 
 
+def _convert(spec, value):
+    """A value for Python, as python-agentspeak converts it with a spec."""
+    if isinstance(value, Var):
+        raise AslError(f"The variable {value.name} has no value yet")
+    if spec is None:
+        return value
+    if spec is int:
+        return int(value)
+    if spec is float:
+        return float(value)
+    if spec is tuple:
+        return tuple(value)
+    if getattr(spec, "__name__", "") == "asl_str":
+        return show(value)
+    if not isinstance(value, spec):
+        raise AslError(f"spec {spec!r} does not match {type(value)!r}")
+    return value
+
+
 class Interpreter:
     def __init__(self, source, name, functions=None):
         self.name = name
@@ -329,6 +362,12 @@ class Interpreter:
                 found = unify(first[1], known, env)
                 if found is not None:
                     yield from self.solve(rest, found)
+        elif first[0] == "action":
+            try:
+                found = self.action(first[1], first[2], env)
+            except ActionFailed:
+                return
+            yield from self.solve(rest, found)
         else:
             found = self.compare(first[1], first[2], first[3], env)
             if found is not None:
@@ -401,12 +440,21 @@ class Interpreter:
             self.outbox.append((show(to), show(kind), show(content, True)))
             return env
         if name in self.functions:
-            function, types = self.functions[name]
-            values = [resolve(a, env) for a in args[: len(types)]]
-            result = function(*[t(v) for t, v in zip(types, values)])
-            if len(args) > len(types):
-                env = unify(args[len(types)], result, env)
+            kind, function, spec = self.functions[name]
+            if kind == "action":
+                if spec is not None and len(args) != spec:
+                    raise AslError(f"Unknown action {name}/{len(args)}")
+                intention = _Intention(dict(env))
+                for _ in function(None, Lit(name, args), intention) or ():
+                    return intention.scope          # it yielded: it succeeded
+                raise ActionFailed(f"plan failure: {name}{show(Lit('', args))}")
+            values = [_convert(t, resolve(a, env)) for t, a in zip(spec, args)]
+            result = function(*values)
+            if kind == "predicate" and not result:
+                raise ActionFailed(f"plan failure: {name} is false")
+            if kind == "function" and len(args) > len(spec):
+                env = unify(args[len(spec)], result, env)
                 if env is None:
-                    raise AslError(f"{name} returned {result!r}, which does not match")
+                    raise ActionFailed(f"{name} returned {result!r}, which does not match")
             return env
         raise AslError(f"Unknown action {name}")
