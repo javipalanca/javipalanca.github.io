@@ -34,6 +34,7 @@ const SHIM_PACKAGES = {
     ],
     spade_pubsub: ['__init__.py', 'pubsub.py'],
     spade_bdi: ['__init__.py', 'asl.py', 'bdi.py'],
+    agentspeak: ['__init__.py'],
     spade_artifact: ['__init__.py'],
     spade_norms: ['__init__.py', '_core.py'],
 };
