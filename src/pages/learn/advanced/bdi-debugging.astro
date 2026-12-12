@@ -140,15 +140,14 @@ const challenges: Challenge[] = [
 
             <g class="ln-sc-agent" transform="translate(110 125)" style="--c:#ec4899"><circle r="30" /><text class="ln-sc-glyph" y="11">♠</text><text class="ln-sc-label" y="52">counter</text></g>
             <g class="l40-cycle">
-                <circle class="l40-ring" cx="360" cy="125" r="70" />
-                <text class="ln-sc-note" x="360" y="50">read messages</text>
-                <text class="ln-sc-note" x="460" y="130">beliefs · goals</text>
-                <text class="ln-sc-note" x="360" y="212">one step of an intention</text>
+                <circle class="l40-ring" cx="290" cy="125" r="62" />
+                <text class="ln-sc-note" x="290" y="52">read messages</text>
+                                <text class="ln-sc-note" x="290" y="210">one step of an intention</text>
             </g>
-            <g class="ln-sv ln-s1"><text class="ln-sc-note" x="360" y="130">⟳ ⟳ ⟳ …</text></g>
-            <g class="ln-sv ln-s2"><text class="ln-sc-label" x="360" y="120">⏸ paused</text><text class="ln-sc-note" x="360" y="142">step_bdi() → one cycle</text></g>
-            <g class="ln-sv ln-s3"><rect class="ln-sc-box" x="470" y="160" width="160" height="60" rx="8" /><text class="ln-sc-note" x="550" y="185">counter.asl · line 11</text><text class="l40-bad" x="550" y="207">✕ error: old program kept</text><text class="ln-sc-label" x="360" y="130">reload_asl()</text></g>
-            <g class="ln-sv ln-s4"><text class="ln-sc-note" x="360" y="112">bdi.goal · bdi.plan.selected</text><text class="ln-sc-note" x="360" y="132">bdi.action · bdi.belief.added</text><text class="ln-sc-note" x="360" y="152">bdi.intention.finished</text></g>
+            <g class="ln-sv ln-s1"><text class="ln-sc-note" x="290" y="120">beliefs · goals</text><text class="ln-sc-note" x="290" y="142">⟳ ⟳ ⟳ …</text></g>
+            <g class="ln-sv ln-s2"><text class="ln-sc-label" x="290" y="130">⏸ paused</text><text class="ln-sc-note l40-side" x="400" y="118">step_bdi()</text><text class="ln-sc-note l40-side" x="400" y="140">→ exactly one cycle</text></g>
+            <g class="ln-sv ln-s3"><rect class="ln-sc-box" x="392" y="95" width="236" height="62" rx="8" /><text class="ln-sc-note l40-side" x="406" y="120">counter.asl · line 11</text><text class="l40-bad l40-side" x="406" y="143">✕ error: old program kept</text><text class="ln-sc-label" x="290" y="130">reload_asl()</text></g>
+            <g class="ln-sv ln-s4"><text class="ln-sc-label" x="290" y="130">agent.events</text><text class="ln-sc-note l40-side" x="400" y="98">bdi.goal · bdi.plan.selected</text><text class="ln-sc-note l40-side" x="400" y="128">bdi.action · bdi.belief.added</text><text class="ln-sc-note l40-side" x="400" y="158">bdi.intention.finished</text></g>
         </svg>
     </StepPlayer>
 
@@ -246,5 +245,9 @@ const challenges: Challenge[] = [
         fill: var(--ln-bad);
         font-size: 12px;
         text-anchor: middle;
+    }
+
+    .ln-scene text.l40-side {
+        text-anchor: start;
     }
 </style>
