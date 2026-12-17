@@ -16,6 +16,7 @@ class _Runtime:
         self.mains = []  # coroutines passed to spade.run()
         self.tasks = set()  # behaviour tasks
         self.subscriptions = set()  # (watcher, target): watcher sees target's presence
+        self.trees = {}  # name -> the barrier of participants with that name
         self.pubsub = {}  # (service, node) -> {"items": [...], "subscribers": set()}
         self.files = {}  # url -> bytes: the HTTP upload service of the "server"
         self.user_file = None
@@ -39,10 +40,15 @@ async def wait_until_finished(agents):
         await agent._stopped.wait()
 
 
-async def start_agents(agents, barrier=False, timeout=None):
-    """Start several agents. With barrier=True their behaviours begin together,
-    once every agent has started, so none writes to an agent that is not there yet."""
-    from .barrier import Barrier
+async def start_agents(agents, barrier=False, timeout=None, participants=None):
+    """Start several agents. With a barrier their behaviours begin together, once
+    every agent has started, so none writes to an agent that is not there yet.
+
+    ``barrier=True`` waits for these agents; ``barrier="name"`` with the
+    ``participants`` of every program waits for all of them (here they all live in
+    this program: the ones that are not started never arrive).
+    """
+    from .barrier import Barrier, _tree
 
     if not isinstance(agents, list):
         agents = [agents]
@@ -52,13 +58,17 @@ async def start_agents(agents, barrier=False, timeout=None):
         for agent in agents:
             await agent.start()
         return
-    together = Barrier(
-        "start_agents:" + ",".join(sorted(agent.jid.bare for agent in agents)),
-        [agent.jid for agent in agents],
-        timeout=timeout,
-    )
+    mine = [agent.jid for agent in agents]
+    if barrier is True:
+        together = Barrier(
+            "start_agents:" + ",".join(sorted(agent.jid.bare for agent in agents)),
+            mine,
+            timeout=timeout,
+        )
+    else:
+        together = _tree(barrier, mine if participants is None else participants, timeout, None).start_barrier()
     await asyncio.gather(*(agent.start(barrier=together) for agent in agents))
-    await together.wait()
+    await together._started()
 
 
 def deliver(message):

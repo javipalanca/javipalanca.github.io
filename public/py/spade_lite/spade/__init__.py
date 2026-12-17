@@ -12,6 +12,6 @@ connection.
 
 from . import agent, barrier, behaviour, events, container, web, fipa_message, message, presence, template  # noqa: F401
 from ._runtime import _execute, run, start_agents, wait_until_finished  # noqa: F401
-from .barrier import Barrier, BarrierTimeout  # noqa: F401
+from .barrier import AgentBarrier, Barrier, BarrierBroken, BarrierError, BarrierPass, BarrierTimeout  # noqa: F401
 
 __version__ = "lite"
