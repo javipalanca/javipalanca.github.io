@@ -13,7 +13,8 @@ const captions = [
     'The buyer starts first and asks both sellers for a price at once. The sellers are still connecting: the questions are lost, and nobody says so.',
     '<strong>A barrier.</strong> Each agent connects and runs its <code>setup()</code>, but its behaviours wait at the barrier until every agent of it has arrived.',
     '<strong>Released together.</strong> When the last one arrives, all their behaviours begin at once: nobody writes to an agent that is not there yet.',
-    '<strong>Across programs.</strong> A <code>spade.Barrier</code> with a name and the JIDs works between processes and machines: the agents tell each other with a directed presence.',
+    '<strong>Across programs.</strong> Give the barrier a name and all its participants: the agents form a tree, and each one tells its parent with a directed presence when it and those below it are there.',
+    '<strong>At any moment.</strong> <code>self.barrier(...)</code> gives a behaviour the barrier, and <code>await barrier.wait()</code> waits there again, round after round: by names, by number or in an open group.',
 ];
 
 const agents = [
@@ -27,11 +28,38 @@ const sameSnippet = `await spade.start_agents([buyer, seller1, seller2], barrier
 
 await spade.start_agents(agents, barrier=True, timeout=30)   # or BarrierTimeout`;
 
-const distSnippet = `# the same name and JIDs in every program
-barrier = spade.Barrier("market", ["buyer@server", "seller1@server", "seller2@server"], timeout=60)
+const distSnippet = `# the same name and participants in every program
+everybody = ["buyer@server", "seller1@server", "seller2@server"]
 
-await seller1.start(barrier=barrier)   # returns after setup(): start several, one after another
-await barrier.wait()                   # until they have begun (or BarrierTimeout)`;
+# program B: returns when all three have begun (or BarrierTimeout)
+await spade.start_agents([seller1, seller2], barrier="market",
+                         participants=everybody, timeout=60)
+
+# or one agent: start() returns after setup(); its behaviours begin on release
+market = buyer.barrier("market", participants=everybody)
+await buyer.start(barrier=market)`;
+
+const roundsSnippet = `class Simulate(CyclicBehaviour):
+    async def on_start(self):
+        self.tick = self.barrier("tick", participants=everybody)
+
+    async def run(self):
+        await self.compute_step()
+        step = await self.tick.wait(timeout=10)   # until every participant is here
+        print("step", step.generation, "done")`;
+
+const coordinatedSnippet = `# the referee coordinates them: no participants, no coordinator
+pairs = self.barrier("pairs", parties=2)   # each 2 agents that arrive
+phase = self.barrier("phase")              # an open group
+
+# any other agent: the name, and the JID of the coordinator
+pairs = self.barrier("pairs", coordinator="referee@server")
+game = await pairs.wait()     # game.agents: both; game.index: 0 or 1
+
+phase = self.barrier("phase", coordinator="referee@server")
+await phase.join()            # from now on, its releases wait for me
+await phase.wait()
+await phase.leave()`;
 
 const exampleCode = `import spade
 from spade.agent import Agent
@@ -80,7 +108,8 @@ async def main():
     await seller2.stop()
 
     for event in buyer.events.list(kinds=["barrier"]):
-        print(event.kind, event.data.get("missing", ""))
+        data = {key: value for key, value in event.data.items() if key != "barrier"}
+        print(event.kind, data)
 
 
 if __name__ == "__main__":
@@ -95,11 +124,9 @@ const exampleTrace: TraceStep[] = [
     out('offer: seller1: 3 €'),
     { kind: 'msg', dir: 'in', text: 'seller2: 4 €' },
     out('offer: seller2: 4 €'),
-    out("barrier.waiting ['seller1@localhost', 'seller2@localhost']"),
-    out("barrier.arrived ['seller1@localhost', 'seller2@localhost']"),
-    out("barrier.arrived ['seller2@localhost']"),
-    out('barrier.arrived []'),
-    out('barrier.released'),
+    out("barrier.waiting {'parties': 3, 'missing': 2}"),
+    out("barrier.arrived {'jid': 'buyer@localhost', 'arrived': 1, 'missing': 2}"),
+    out("barrier.released {'parties': 3}"),
 ];
 
 const challenges: Challenge[] = [
@@ -190,7 +217,7 @@ if __name__ == "__main__":
     {
         type: 'code',
         id: 'timeout',
-        prompt: 'Three players should start the game together, but <code>green</code> never comes, and the barrier gives up after one second with a <code>BarrierTimeout</code> that crashes the program. <strong>Catch it and print who is missing</strong>: <code>missing: [\'green@localhost\']</code>.',
+        prompt: 'Three players should start the game together, from several programs. This one starts <code>red</code> and <code>blue</code>, but <code>green</code> never comes, and the barrier gives up after one second with a <code>BarrierTimeout</code> that crashes the program. <strong>Catch it and print who is missing</strong>: <code>missing: [\'green@localhost\']</code>.',
         filename: 'game.py',
         command: 'uv run game.py',
         starter: `import spade
@@ -208,13 +235,11 @@ class Player(Agent):
 
 
 async def main():
-    game = spade.Barrier("game", ["red@localhost", "blue@localhost", "green@localhost"], timeout=1)
     red = Player("red@localhost", "secret")
     blue = Player("blue@localhost", "secret")
-    await red.start(barrier=game)
-    await blue.start(barrier=game)
+    everybody = ["red@localhost", "blue@localhost", "green@localhost"]
     # green never comes
-    await game.wait()
+    await spade.start_agents([red, blue], barrier="game", participants=everybody, timeout=1)
 
 
 if __name__ == "__main__":
@@ -235,14 +260,12 @@ class Player(Agent):
 
 
 async def main():
-    game = spade.Barrier("game", ["red@localhost", "blue@localhost", "green@localhost"], timeout=1)
     red = Player("red@localhost", "secret")
     blue = Player("blue@localhost", "secret")
-    await red.start(barrier=game)
-    await blue.start(barrier=game)
+    everybody = ["red@localhost", "blue@localhost", "green@localhost"]
     # green never comes
     try:
-        await game.wait()
+        await spade.start_agents([red, blue], barrier="game", participants=everybody, timeout=1)
     except spade.BarrierTimeout as error:
         print("missing:", error.missing)
 
@@ -251,7 +274,99 @@ if __name__ == "__main__":
     spade.run(main(), embedded_xmpp_server=True)
 `,
         expected: ["missing: ['green@localhost']"],
-        hint: 'Wrap await game.wait() in try/except spade.BarrierTimeout as error, and print error.missing.',
+        checks: [{ pattern: 'except\\s+spade\\.BarrierTimeout', message: 'catch spade.BarrierTimeout around start_agents().' }],
+        hint: 'Wrap the await spade.start_agents(...) in try/except spade.BarrierTimeout as error, and print error.missing.',
+    },
+    {
+        type: 'code',
+        id: 'rounds',
+        prompt: 'Two workers do three steps each, but <code>fast</code> runs ahead and finishes before <code>slow</code> has done its second step. <strong>Make them wait for each other after every step</strong>, so that nobody begins a step before both have finished the previous one.',
+        filename: 'steps.py',
+        command: 'uv run steps.py',
+        starter: `import asyncio
+
+import spade
+from spade.agent import Agent
+from spade.behaviour import OneShotBehaviour
+
+
+class Worker(Agent):
+    class Work(OneShotBehaviour):
+        async def run(self):
+            for step in range(3):
+                await asyncio.sleep(self.agent.pace)
+                print(self.agent.name, "step", step)
+            await self.agent.stop()
+
+    async def setup(self):
+        self.add_behaviour(self.Work())
+
+
+async def main():
+    fast = Worker("fast@localhost", "secret")
+    fast.pace = 0.1
+    slow = Worker("slow@localhost", "secret")
+    slow.pace = 0.3
+    await spade.start_agents([fast, slow], barrier=True)
+    await spade.wait_until_finished([fast, slow])
+
+
+if __name__ == "__main__":
+    spade.run(main(), embedded_xmpp_server=True)
+`,
+        solution: `import asyncio
+
+import spade
+from spade.agent import Agent
+from spade.behaviour import OneShotBehaviour
+
+
+class Worker(Agent):
+    class Work(OneShotBehaviour):
+        async def run(self):
+            together = self.barrier("step", participants=["fast@localhost", "slow@localhost"])
+            for step in range(3):
+                await asyncio.sleep(self.agent.pace)
+                print(self.agent.name, "step", step)
+                await together.wait()
+            await self.agent.stop()
+
+    async def setup(self):
+        self.add_behaviour(self.Work())
+
+
+async def main():
+    fast = Worker("fast@localhost", "secret")
+    fast.pace = 0.1
+    slow = Worker("slow@localhost", "secret")
+    slow.pace = 0.3
+    await spade.start_agents([fast, slow], barrier=True)
+    await spade.wait_until_finished([fast, slow])
+
+
+if __name__ == "__main__":
+    spade.run(main(), embedded_xmpp_server=True)
+`,
+        expected: ['fast step 0', 'slow step 0', 'fast step 1', 'slow step 1', 'fast step 2', 'slow step 2'],
+        checks: [
+            { pattern: 'self\\.barrier\\(', message: 'get a barrier with self.barrier(name, participants=[...]).' },
+            { pattern: '\\.wait\\(', message: 'wait at the barrier after each step with await ....wait().' },
+        ],
+        hint: 'Before the loop: together = self.barrier("step", participants=["fast@localhost", "slow@localhost"]). After each print: await together.wait().',
+    },
+    {
+        type: 'choice',
+        id: 'which',
+        prompt: 'A dispatcher hands out jobs to workers that it does not know in advance: they come and go. It wants to begin each job when <strong>50 workers</strong> are ready, whoever they are. Which barrier fits?',
+        options: [
+            '<code>self.barrier("job", participants=jids)</code> in every worker.',
+            '<code>self.barrier("job", parties=50)</code> in the dispatcher, and <code>self.barrier("job", coordinator="dispatcher@server")</code> in the workers.',
+            '<code>self.barrier("job")</code> in the dispatcher, an open group that the workers join.',
+            '<code>spade.start_agents(workers, barrier=True)</code>.',
+        ],
+        answer: 1,
+        explain: 'Participants need the names of every agent, and an open group waits for <em>all</em> its current members. A barrier by number only needs a count: its coordinator releases each 50 agents that arrive, whoever they are, and starts counting again.',
+        hint: 'Which one does not need the names of the workers, and does not wait for all of them?',
     },
     {
         type: 'choice',
@@ -273,11 +388,11 @@ if __name__ == "__main__":
 <LearnLayout
     slug={slug}
     course="advanced"
-    description="Start SPADE agents together with a barrier: start_agents(barrier=True) in one program, spade.Barrier across programs and machines, timeouts and the barrier events. With runnable Python challenges."
+    description="SPADE barriers: start agents together with start_agents(barrier=True), across programs and machines with a named barrier, and make agents wait for each other at any moment with self.barrier(): by names, by number or in an open group. With runnable Python challenges."
 >
     <StepPlayer captions={captions}>
-        <svg class="ln-scene" viewBox="0 0 640 250" role="img" aria-label="Animation: three agents wait at a barrier and begin together when the last one arrives.">
-            <line class="l33-gate ln-sv ln-s2 ln-s3 ln-s4" x1="40" y1="168" x2="600" y2="168" />
+        <svg class="ln-scene" viewBox="0 0 640 250" role="img" aria-label="Animation: three agents wait at a barrier and begin together when the last one arrives, then wait for each other again.">
+            <line class="l33-gate ln-sv ln-s2 ln-s3 ln-s4 ln-s5" x1="40" y1="168" x2="600" y2="168" />
             <text class="ln-sc-note ln-sv ln-s2" x="320" y="188">barrier · 3 parties</text>
             {agents.map((a, i) => (
                 <g class:list={['l33-agent', `l33-a${i}`]} style={`--c:${a.c}`}>
@@ -300,8 +415,12 @@ if __name__ == "__main__":
                 <text class="ln-sc-note" x="320" y="215">barrier.released → every behaviour begins</text>
             </g>
             <g class="ln-sv ln-s4">
-                <text class="ln-sc-note" x="320" y="200">&lt;presence to="seller2@server"&gt;&lt;barrier name="market"/&gt;</text>
+                <text class="ln-sc-note" x="320" y="200">each agent tells its parent in the tree · the root releases everybody</text>
                 <text class="ln-sc-note" x="320" y="222">program A · program B · machine C</text>
+            </g>
+            <g class="ln-sv ln-s5">
+                <text class="ln-sc-note" x="320" y="200">await barrier.wait() · round 0, 1, 2…</text>
+                <text class="ln-sc-note" x="320" y="222">by names · by number (parties) · an open group (join / leave)</text>
             </g>
         </svg>
     </StepPlayer>
@@ -309,8 +428,9 @@ if __name__ == "__main__":
     <div class="ln-prose">
         <p>
             The first course solved this by hand: start the agent that listens first. With three agents that
-            works; with a market of twenty, started from a loop or from several programs, it does not. Since SPADE
-            4.3 you can make the agents <strong>wait for each other</strong> instead.
+            works; with a market of twenty, started from a loop or from several programs, it does not. With a
+            <strong>barrier</strong> the agents wait for each other instead: when they start, and, since SPADE 4.4,
+            at any moment of their life.
         </p>
 
         <h2>Agents of the same program</h2>
@@ -325,17 +445,28 @@ if __name__ == "__main__":
         <h2>Agents of several programs</h2>
         <pre class="ln-code">{distSnippet}</pre>
         <p>
-            Each agent sends a <em>directed presence</em> with a <code>&lt;barrier name="market"/&gt;</code> element
-            to the agents it has not heard yet, every <code>retry</code> seconds, and answers once to each agent
-            that tells it. A directed presence needs no subscription, so rosters do not change and it works with
-            any XMPP server. A late agent hears the others as they answer it.
+            Give the barrier a <strong>name</strong> and all its <strong>participants</strong>, the same in every
+            program. <code>start_agents()</code> returns when every participant has begun, wherever it runs;
+            <code>start(barrier=...)</code> returns after <code>setup()</code>, and the behaviours of the agent
+            begin on their own when the barrier releases it. You only need a <code>wait()</code> in the main
+            program if it must know that everybody has begun: then use <code>start_agents()</code>.
+        </p>
+        <p>
+            Underneath, the participants form a <strong>tree</strong> (16 children per agent by default, the
+            <code>fanout</code>). Each agent sends a <em>directed presence</em> with a
+            <code>&lt;barrier name="market"/&gt;</code> element to its parent when it and all the agents below it
+            have arrived, and the root tells everybody that they are released. That is a handful of messages per
+            agent, so a barrier of a thousand agents is released a moment after the last one connects. A directed
+            presence needs no subscription, so rosters do not change and it works with any XMPP server. Agents of
+            the same program tell each other in memory, without sending anything.
         </p>
         <p>
             While an agent waits it is connected: messages it receives stay in its behaviours' mailboxes, and
             behaviours added meanwhile wait too. <code>agent.waiting_at_barrier</code> says whether it is waiting.
             The bus publishes <code>barrier.waiting</code>, <code>barrier.arrived</code>,
-            <code>barrier.released</code> and <code>barrier.timeout</code>, and the view of the whole process has a
-            <strong>Barriers</strong> tab with who waits for whom.
+            <code>barrier.released</code> and <code>barrier.timeout</code>, with counts (<code>parties</code>,
+            <code>arrived</code>, <code>missing</code>), and the view of the whole process has a
+            <strong>Barriers</strong> tab where you see the tree fill up as the agents arrive.
         </p>
     </div>
 
@@ -353,16 +484,62 @@ if __name__ == "__main__":
     <div class="ln-prose">
         <p>
             The buyer's first action is to write to both sellers, which only works because nobody begins before
-            the sellers are connected. The events of the buyer tell the story: it waits for two, hears each one
-            arrive, and is released. In a real run the two sellers may arrive in either order.
+            the sellers are connected. The events of the buyer tell the story: it waits at a barrier of three with
+            two missing, arrives, and is released. In a real run the agents may arrive in any order.
+        </p>
+
+        <h2>Waiting at any moment</h2>
+        <p>
+            Agents often need to meet again later: every step of a simulation, every round of a game. In a
+            behaviour (or in the agent) <code>self.barrier(...)</code> gives you the barrier, and
+            <code>await barrier.wait()</code> waits there, as many times as you need:
+        </p>
+        <pre class="ln-code">{roundsSnippet}</pre>
+        <p>
+            With <code>participants</code>, each <code>wait()</code> is a new round, and an agent is released when
+            every participant has reached the same round. <code>wait()</code> returns a <code>BarrierPass</code>:
+            <code>generation</code> says which release it was (0, 1, 2…) and <code>agents</code> who was released
+            with you. Its <code>timeout</code> only gives up that wait, with a <code>BarrierTimeout</code>: the agent
+            goes on running. It can be the same barrier you started with: <code>start_agents(..., barrier="market",
+            participants=everybody)</code> and later <code>self.barrier("market", participants=everybody)</code>.
+        </p>
+
+        <h2>When you do not know the names</h2>
+        <p>
+            A barrier of participants needs the JIDs of all of them. When you do not know them, one agent
+            <strong>coordinates</strong> the barrier: the one that asks for it without <code>participants</code> nor
+            <code>coordinator</code>. The others refer to it with its name and the JID of the coordinator, and only
+            the coordinator says how it works:
+        </p>
+        <pre class="ln-code">{coordinatedSnippet}</pre>
+        <ul>
+            <li>
+                <strong>By number</strong> (<code>parties=2</code>): it releases each group of that many agents, in
+                the order they arrive, and starts counting again. <code>index</code> is the place of the agent in its
+                group: the one with <code>0</code> can lead it.
+            </li>
+            <li>
+                <strong>An open group</strong> (no <code>parties</code>): agents <code>join()</code> and
+                <code>leave()</code> it at any moment, and it releases when all its current members are waiting. An
+                agent that is not a member gets a <code>BarrierError</code> when it waits.
+            </li>
+            <li>
+                <code>abort()</code>, only in the coordinator, breaks the current wait: everybody waiting gets a
+                <code>BarrierBroken</code>.
+            </li>
+        </ul>
+        <p>
+            Nobody can create a barrier in another agent: if the coordinator has not asked for it yet (or is not
+            connected), the agents that wait just keep asking until it is there, or their timeout says
+            <em>"referee@server has no barrier 'pairs'"</em>.
         </p>
 
         <div class="ln-callout">
             <i class="bi bi-lightbulb"></i>
             <p>
                 <strong>Key idea</strong>
-                A barrier separates <em>connecting</em> from <em>beginning</em>. Agents connect when they can;
-                they begin when everyone they need is there.
+                A barrier separates <em>arriving</em> from <em>going on</em>. Agents get there when they can;
+                they go on when everyone they need is there: at the start, or at any moment later.
             </p>
         </div>
 
@@ -371,7 +548,8 @@ if __name__ == "__main__":
             <p>
                 <strong>Watch out</strong>
                 <code>setup()</code> runs <em>before</em> the barrier. Sending messages from <code>setup()</code>
-                skips it: send them from a behaviour.
+                skips it: send them from a behaviour. And if a behaviour of yours has an attribute called
+                <code>self.barrier</code>, it hides the method: give it another name.
             </p>
         </div>
     </div>

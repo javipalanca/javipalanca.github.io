@@ -246,6 +246,10 @@ class CyclicBehaviour:
         """The presence manager of the agent (self.agent.presence)."""
         return self.agent.presence
 
+    def barrier(self, name, participants=None, **kwargs):
+        """A barrier of the agent of this behaviour (see Agent.barrier)."""
+        return self.agent.barrier(name, participants, **kwargs)
+
     async def send(self, msg):
         if not isinstance(msg, Message):
             raise TypeError("send() expects a spade.message.Message")

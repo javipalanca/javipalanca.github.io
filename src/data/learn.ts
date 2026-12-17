@@ -165,7 +165,7 @@ export const advancedSections: Section[] = [
     icon: "bricks",
     color: "#10b981",
     lessons: [
-      { slug: "barriers", title: "Starting together: barriers", minutes: 6, exercises: 3, ready: true },
+      { slug: "barriers", title: "Barriers: waiting for each other", minutes: 10, exercises: 5, ready: true },
       { slug: "own-web-app", title: "Your agent's own web app", minutes: 8, exercises: 3, ready: true },
       { slug: "container-and-async", title: "The container and the async API", minutes: 7, exercises: 3, ready: true },
       { slug: "writing-a-plugin", title: "Writing a plugin", minutes: 8, exercises: 3, ready: true },

@@ -32,6 +32,7 @@ class Agent:
         self.events = EventBus()
         self.web = WebApp(self)
         self.waiting_at_barrier = False  # start_agents(barrier=True): not begun yet
+        self._hosted = {}  # name -> a barrier this agent coordinates
         self._alive = False
         self._stopped = asyncio.Event()
         self._stopped.set()
@@ -43,8 +44,21 @@ class Agent:
     async def start(self, auto_register=True, timeout=10, barrier=None):
         """Connect the agent, run setup() and start its behaviours.
 
-        With a barrier, its behaviours begin when every agent of the barrier has started.
+        With a barrier, its behaviours begin when every agent of the barrier has
+        started: ``start(barrier=agent.barrier("market", participants=jids))``.
+        It returns after setup(), without waiting for the others.
         """
+        from .barrier import AgentBarrier, Barrier, TREE
+
+        if isinstance(barrier, AgentBarrier):
+            if barrier.mode != TREE:
+                raise ValueError(
+                    "An agent starts at a barrier of participants: "
+                    "agent.barrier(name, participants=jids)"
+                )
+            barrier = barrier._state.start_barrier()
+        elif barrier is not None and not isinstance(barrier, Barrier):
+            raise TypeError(f"barrier is a barrier of participants, not {barrier!r}")
         if self._alive:
             return
         rt = _runtime.runtime
@@ -65,6 +79,23 @@ class Agent:
             barrier._join(self)
         elif not self.waiting_at_barrier:
             self._begin()
+
+    def barrier(self, name, participants=None, *, parties=None, coordinator=None,
+                timeout=None, retry=1.0, fanout=None):
+        """A barrier, where this agent and others wait for each other::
+
+            self.barrier("market", participants=jids)    # these agents
+            self.barrier("batch", parties=50)            # each 50 agents
+            self.barrier("phase")                        # an open group
+            self.barrier("batch", coordinator="boss@x")  # a barrier of another agent
+
+        Returns an AgentBarrier: ``await barrier.wait()``, ``join()``, ``leave()``,
+        ``abort()``.
+        """
+        from .barrier import barrier_of
+
+        return barrier_of(self, name, participants, parties=parties, coordinator=coordinator,
+                          timeout=timeout, retry=retry, fanout=fanout)
 
     def _begin(self):
         """Start the behaviours that have not started yet."""
